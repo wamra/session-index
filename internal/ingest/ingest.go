@@ -23,6 +23,7 @@ import (
 	"github.com/wamra/session-index/internal/jsonl"
 	"github.com/wamra/session-index/internal/paths"
 	"github.com/wamra/session-index/internal/store"
+	"github.com/wamra/session-index/internal/usage"
 	"github.com/wamra/session-index/internal/zst"
 )
 
@@ -421,7 +422,7 @@ func readLine(rd *bufio.Reader) (line []byte, total int, complete bool, err erro
 var errOversize = errors.New("oversize line")
 
 type stmts struct {
-	rec, msg, chunk, cfts, tfts, fc, ffts, fcres, tout *sql.Stmt
+	rec, msg, chunk, cfts, tfts, fc, ffts, fcres, tout, usage *sql.Stmt
 }
 
 func prepare(ctx context.Context, c *sql.Conn) (*stmts, error) {
@@ -439,6 +440,7 @@ func prepare(ctx context.Context, c *sql.Conn) (*stmts, error) {
 		{&s.fc, `INSERT INTO file_changes(record_id,tool_use_id,session_id,profile,ts,tool,file_path,op,added_chars,removed_chars,excerpt) VALUES(?,?,?,?,?,?,?,?,?,?,?)`},
 		{&s.tout, `INSERT INTO tool_outputs(record_id,idx,tool_use_id,inline_bytes,saved_path) VALUES(?,?,?,?,?)`},
 		{&s.ffts, `INSERT INTO file_fts(file_path,change_id) VALUES(?,?)`},
+		{&s.usage, usage.UpsertSQL},
 		{&s.fcres, `UPDATE file_changes SET result_record_id=?, result_ok=? WHERE tool_use_id=? AND session_id=? AND result_record_id IS NULL`},
 	}
 	for _, d := range defs {
@@ -451,7 +453,7 @@ func prepare(ctx context.Context, c *sql.Conn) (*stmts, error) {
 }
 
 func (s *stmts) close() {
-	for _, st := range []*sql.Stmt{s.rec, s.msg, s.chunk, s.cfts, s.tfts, s.fc, s.ffts, s.fcres, s.tout} {
+	for _, st := range []*sql.Stmt{s.rec, s.msg, s.chunk, s.cfts, s.tfts, s.fc, s.ffts, s.fcres, s.tout, s.usage} {
 		if st != nil {
 			st.Close()
 		}
@@ -526,6 +528,13 @@ func (s *stmts) insertLine(ctx context.Context, info paths.Info, fileID, lineNo,
 	recID, err := r.LastInsertId()
 	if err != nil {
 		return 0, err
+	}
+	if typ == "assistant" {
+		for _, u := range usage.Extract(line) {
+			if _, err := s.usage.ExecContext(ctx, usage.Args(u, recID, fileID, info.SessionID)...); err != nil {
+				return 0, err
+			}
+		}
 	}
 	return s.derive(ctx, info, recID, rec, hasUsage)
 }

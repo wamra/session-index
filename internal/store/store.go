@@ -233,6 +233,11 @@ func (s *Store) Path() string { return s.path }
 // DB returns the underlying handle.
 func (s *Store) DB() *sql.DB { return s.db }
 
+// UsageBackfillKey is the meta key holding the highest records.id whose usage
+// "usage backfill" has derived. It is absent while an archive has history
+// from before the usage table that has not been read yet.
+const UsageBackfillKey = "usage_backfill_upto"
+
 // Migrate applies schema.sql idempotently and adds the profile and mode columns.
 func Migrate(db *sql.DB) error { return MigrateWith(db, Opts{}) }
 
@@ -245,8 +250,20 @@ func MigrateProfile(db *sql.DB, profile string) error { return MigrateWith(db, O
 // embedder fingerprint, as described by o.
 func MigrateWith(db *sql.DB, o Opts) error {
 	profile := o.Profile
+	var hadUsage int
+	// A database without sqlite_master rows yet (brand new) scans 0 here.
+	_ = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='usage'`).Scan(&hadUsage)
 	if _, err := db.Exec(schemaSQL); err != nil {
 		return err
+	}
+	if hadUsage == 0 {
+		// The usage table is new here. An archive with no assistant lines yet
+		// gets every usage row from ingest, so it is marked complete; one with
+		// history stays unmarked until "usage backfill" reads that history.
+		if _, err := db.Exec(`INSERT INTO meta(key,value) SELECT ?, '0' WHERE NOT EXISTS (SELECT 1 FROM records WHERE type='assistant')
+			ON CONFLICT(key) DO NOTHING`, UsageBackfillKey); err != nil {
+			return err
+		}
 	}
 	if err := ensureVec(db, o); err != nil {
 		return err

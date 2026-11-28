@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Code usage</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,.10); --wash: rgba(11,11,11,.05);
+  --s-Fable: #2a78d6; --s-Opus: #eb6834; --s-Sonnet: #1baf7a; --s-Haiku: #eda100; --s-Local: #e87ba4; --s-Other: #008300;
+  --seq: #2a78d6; --seq-soft: #cde2fb;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10); --wash: rgba(255,255,255,.06);
+    --s-Fable: #3987e5; --s-Opus: #d95926; --s-Sonnet: #199e70; --s-Haiku: #c98500; --s-Local: #d55181; --s-Other: #0ca30c;
+    --seq: #3987e5; --seq-soft: #184f95;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.10); --wash: rgba(255,255,255,.06);
+  --s-Fable: #3987e5; --s-Opus: #d95926; --s-Sonnet: #199e70; --s-Haiku: #c98500; --s-Local: #d55181; --s-Other: #0ca30c;
+  --seq: #3987e5; --seq-soft: #184f95;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; }
+h2 { font-size: 15px; margin: 0 0 2px; font-weight: 650; }
+.sub { color: var(--ink2); margin: 0 0 12px; font-size: 13px; }
+.note { color: var(--ink2); font-size: 12px; margin: 0 0 16px; max-width: 80ch; }
+.note a { color: inherit; }
+.controls { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; margin: 0 0 16px; }
+.controls > div { display: flex; flex-wrap: wrap; align-items: center; max-width: 100%; }
+.seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button { font: inherit; font-size: 13px; color: var(--ink2); background: none; border: 0; padding: 6px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button:hover { background: var(--wash); }
+.seg button[aria-pressed="true"] { color: var(--ink); font-weight: 650; background: var(--wash); }
+.lbl { font-size: 12px; color: var(--muted); margin-right: 6px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile, .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.tile { padding: 12px 14px; }
+.tile .k { font-size: 12px; color: var(--ink2); }
+.tile .v { font-size: 24px; font-weight: 650; margin-top: 2px; }
+.tile .d { font-size: 12px; color: var(--muted); }
+.card { padding: 16px; margin-bottom: 16px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 16px; }
+.card, .tile { min-width: 0; }
+.grid2 .card { margin: 0; }
+.grid2 { margin-bottom: 16px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink2); margin: 6px 0 8px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; font-variant-numeric: tabular-nums; }
+th { color: var(--ink2); font-weight: 600; font-size: 12px; }
+th:first-child, td:first-child { text-align: left; }
+td.wrap { white-space: normal; max-width: 420px; overflow-wrap: anywhere; }
+tr:last-child td { border-bottom: 0; }
+.bar { display: inline-block; height: 8px; border-radius: 2px; background: var(--seq); vertical-align: middle; }
+.mix { display: inline-flex; width: 120px; height: 8px; gap: 2px; vertical-align: middle; }
+.mix span { height: 8px; border-radius: 2px; min-width: 1px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.dim { color: var(--muted); }
+#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.18); display: none; min-width: 150px; }
+#tip b { display: block; margin-bottom: 4px; }
+#tip div { display: flex; justify-content: space-between; gap: 16px; font-variant-numeric: tabular-nums; }
+.empty { color: var(--muted); padding: 24px 0; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Claude Code usage</h1>
+  <p class="sub" id="sub"></p>
+  <p class="note" id="note"></p>
+  <div class="controls">
+    <div><span class="lbl">Range</span><span class="seg" id="range"></span></div>
+    <div><span class="lbl">Chart shows</span><span class="seg" id="metric"></span></div>
+  </div>
+  <div class="tiles" id="tiles"></div>
+  <div class="card">
+    <h2 id="chartTitle"></h2>
+    <div class="legend" id="legend"></div>
+    <div id="chart"></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Cache hit rate over time</h2><p class="sub">Share of prompt tokens served from cache. Higher is cheaper.</p><div id="hit"></div></div>
+    <div class="card"><h2>Cost by effort level</h2><p class="sub">Effort set on each request; "-" means the line did not record it.</p><div class="scroll" id="effort"></div></div>
+  </div>
+  <div class="card"><h2>Model efficiency</h2><p class="sub">Per model: what it cost, how well it cached, and what an output token really cost once prompt tokens are included.</p><div class="scroll" id="models"></div></div>
+  <div class="card"><h2>Who used which model</h2><p class="sub">Main thread and each subagent type, with the model mix by cost.</p><div class="scroll" id="agents"></div></div>
+  <div class="grid2">
+    <div class="card"><h2>Most expensive sessions</h2><div class="scroll" id="sessions"></div></div>
+    <div class="card"><h2>Projects</h2><div class="scroll" id="projects"></div></div>
+  </div>
+</main>
+<div id="tip"></div>
+<script>
+const D = /*USAGE_DATA*/null;
+const FAMILIES = ["Fable", "Opus", "Sonnet", "Haiku", "Local", "Other"];
+const METRICS = [
+  {id: "cost", label: "Est. cost", fmt: usd, of: c => c[11]},
+  {id: "out", label: "Output tokens", fmt: tok, of: c => c[6]},
+  {id: "read", label: "Cache reads", fmt: tok, of: c => c[7]},
+  {id: "write", label: "Cache writes", fmt: tok, of: c => c[8] + c[9]},
+  {id: "in", label: "Uncached input", fmt: tok, of: c => c[5]},
+  {id: "req", label: "Requests", fmt: num, of: c => c[4]},
+];
+const RANGES = [{id: 7, label: "7 days"}, {id: 30, label: "30 days"}, {id: 90, label: "90 days"}, {id: 0, label: "All"}];
+let range = 0, metric = "cost";
+try { range = +(localStorage.getItem("usage.range") ?? 0); metric = localStorage.getItem("usage.metric") || "cost"; } catch (e) {}
+if (!METRICS.some(m => m.id === metric)) metric = "cost";
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])); }
+function num(n) { return Math.round(n).toLocaleString("en-US"); }
+function tok(n) {
+  const a = Math.abs(n);
+  if (a >= 1e9) return (n / 1e9).toFixed(2) + "B";
+  if (a >= 1e6) return (n / 1e6).toFixed(a >= 1e8 ? 0 : 1) + "M";
+  if (a >= 1e3) return (n / 1e3).toFixed(a >= 1e5 ? 0 : 1) + "K";
+  return String(Math.round(n));
+}
+function usd(n) {
+  const a = Math.abs(n);
+  if (a >= 1000) return "$" + Math.round(n).toLocaleString("en-US");
+  if (a >= 10) return "$" + n.toFixed(0);
+  if (a >= 0.1) return "$" + n.toFixed(2);
+  return a === 0 ? "$0" : "$" + n.toFixed(3);
+}
+function pct(n) { return isFinite(n) ? (n * 100).toFixed(n >= 0.995 || n < 0.0995 ? 1 : 0) + "%" : "-"; }
+function shortProject(p) {
+  if (!p) return "-";
+  let s = p.replace(/^-Users-[^-]+-?/, "").replace(/^Library-CloudStorage-[A-Za-z]+-Personal-/, "");
+  if (!s) s = "~";
+  return s.length > 44 ? "…" + s.slice(-43) : s;
+}
+function dayDate(s) { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); }
+function fmtDay(s) { return dayDate(s).toLocaleDateString("en-US", {month: "short", day: "numeric"}); }
+function addDays(s, n) { const d = dayDate(s); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function fam(model) { return D.families[model] || "Other"; }
+function swatch(f) { return `<i class="dot" style="background:var(--s-${f})"></i>`; }
+
+function seg(el, items, cur, on) {
+  el.innerHTML = items.map(i => `<button type="button" data-id="${i.id}" aria-pressed="${String(i.id) === String(cur)}">${esc(i.label)}</button>`).join("");
+  el.onclick = e => { const b = e.target.closest("button"); if (b) on(b.dataset.id); };
+}
+const tip = document.getElementById("tip");
+function showTip(e, html) {
+  tip.innerHTML = html; tip.style.display = "block";
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = e.clientX + 14, y = e.clientY + 14;
+  if (x + w > innerWidth - 8) x = e.clientX - w - 14;
+  if (y + h > innerHeight - 8) y = e.clientY - h - 14;
+  tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v))), f = v / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+}
+
+function render() {
+  const days = D.days || [];
+  if (!days.length) { document.querySelector("main").insertAdjacentHTML("beforeend", '<p class="empty">No usage recorded yet.</p>'); return; }
+  const last = days[days.length - 1];
+  const from = range ? addDays(last, -(range - 1)) : days[0];
+  const lo = days.findIndex(d => d >= from);
+  const cube = D.cube.filter(c => c[0] >= lo);
+  const span = Math.round((dayDate(last) - dayDate(days[lo])) / 864e5) + 1;
+  const weekly = span > 100;
+  const M = METRICS.find(m => m.id === metric);
+
+  // totals
+  const T = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (const c of cube) for (let i = 4; i < 12; i++) T[i] += c[i];
+  const prompt = T[5] + T[7] + T[8] + T[9];
+  const sessIn = D.session_cube.filter(s => s[0] >= lo);
+  const sessSet = new Set(sessIn.map(s => s[1]));
+  document.getElementById("sub").textContent = `${fmtDay(days[lo])} – ${fmtDay(last)}, ${dayDate(last).getFullYear()} · ${span} days · generated ${D.generated}`;
+  document.getElementById("note").innerHTML = `Costs are estimates: what this usage would cost on the Claude API at list price ` +
+    `(<a href="${esc(D.pricing_source)}">prices as of ${esc(D.pricing_as_of)}</a>). A subscription is not billed per token. ` +
+    `Each API response is counted once; local models cost $0.` +
+    ((D.unpriced_models || []).length ? ` Not priced (no list price known): ${esc(D.unpriced_models.join(", "))}.` : "");
+  document.getElementById("tiles").innerHTML = [
+    ["Est. cost", usd(T[11]), usd(T[11] / span) + " per day"],
+    ["Requests", num(T[4]), usd(T[4] ? T[11] / T[4] : 0) + " per request"],
+    ["Output tokens", tok(T[6]), pct(T[6] ? T[10] / T[6] : 0) + " thinking"],
+    ["Prompt tokens", tok(prompt), tok(T[5]) + " uncached"],
+    ["Cache hit rate", pct(prompt ? T[7] / prompt : 0), tok(T[8] + T[9]) + " written"],
+    ["Sessions", num(sessSet.size), usd(sessSet.size ? T[11] / sessSet.size : 0) + " per session"],
+  ].map(t => `<div class="tile"><div class="k">${t[0]}</div><div class="v">${t[1]}</div><div class="d">${t[2]}</div></div>`).join("");
+
+  // time buckets
+  const bucketOf = d => {
+    if (!weekly) return d;
+    const dt = dayDate(d); return addDays(d, -((dt.getDay() + 6) % 7));
+  };
+  const keys = [];
+  for (let d = bucketOf(days[lo]); d <= last; d = addDays(d, weekly ? 7 : 1)) keys.push(d);
+  const kIdx = new Map(keys.map((k, i) => [k, i]));
+  const stack = keys.map(() => Object.fromEntries(FAMILIES.map(f => [f, 0])));
+  const hit = keys.map(() => [0, 0]);
+  for (const c of cube) {
+    const i = kIdx.get(bucketOf(days[c[0]]));
+    stack[i][fam(c[1])] += M.of(c);
+    hit[i][0] += c[7]; hit[i][1] += c[5] + c[7] + c[8] + c[9];
+  }
+  const used = FAMILIES.filter(f => stack.some(s => s[f] > 0));
+  document.getElementById("chartTitle").textContent = `${M.label} ${weekly ? "per week" : "per day"}, by model family`;
+  document.getElementById("legend").innerHTML = used.map(f => `<span><i style="background:var(--s-${f})"></i>${f}</span>`).join("");
+  drawBars(document.getElementById("chart"), keys, stack, used, M, weekly);
+  drawLine(document.getElementById("hit"), keys, hit.map(h => h[1] ? h[0] / h[1] : null), weekly);
+
+  // by model
+  const byModel = new Map();
+  for (const c of cube) {
+    let r = byModel.get(c[1]); if (!r) byModel.set(c[1], r = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    for (let i = 4; i < 12; i++) r[i] += c[i];
+  }
+  const models = [...byModel].sort((a, b) => b[1][11] - a[1][11] || b[1][6] - a[1][6]);
+  const maxCost = Math.max(...models.map(m => m[1][11]), 1e-9);
+  document.getElementById("models").innerHTML = `<table><thead><tr><th>Model</th><th>Est. cost</th><th>Share</th><th>Requests</th><th>Output</th>` +
+    `<th>Out / req</th><th>Thinking</th><th>Cache hit</th><th>1h writes</th><th>$ / req</th><th>$ / 1M out</th></tr></thead><tbody>` +
+    models.map(([m, r]) => {
+      const p = r[5] + r[7] + r[8] + r[9], w = r[8] + r[9];
+      return `<tr><td>${swatch(fam(m))}${esc(D.models[m])}</td><td>${usd(r[11])}</td>` +
+        `<td style="text-align:left"><span class="bar" style="width:${Math.max(1, 56 * r[11] / maxCost)}px"></span> <span class="dim">${pct(T[11] ? r[11] / T[11] : 0)}</span></td>` +
+        `<td>${num(r[4])}</td><td>${tok(r[6])}</td><td>${r[4] ? num(r[6] / r[4]) : "-"}</td><td>${r[6] ? pct(r[10] / r[6]) : "-"}</td>` +
+        `<td>${p ? pct(r[7] / p) : "-"}</td><td>${w ? pct(r[9] / w) : "-"}</td><td>${r[4] ? usd(r[11] / r[4]) : "-"}</td>` +
+        `<td>${r[6] && r[11] ? usd(r[11] / r[6] * 1e6) : "-"}</td></tr>`;
+    }).join("") + `</tbody></table>`;
+
+  // by agent with family mix
+  const byAgent = new Map();
+  for (const c of cube) {
+    let r = byAgent.get(c[2]); if (!r) byAgent.set(c[2], r = {req: 0, out: 0, cost: 0, fam: {}, model: {}});
+    r.req += c[4]; r.out += c[6]; r.cost += c[11];
+    r.fam[fam(c[1])] = (r.fam[fam(c[1])] || 0) + c[11];
+    r.model[c[1]] = (r.model[c[1]] || 0) + (c[11] || c[6] * 1e-9);
+  }
+  const agents = [...byAgent].sort((a, b) => b[1].cost - a[1].cost || b[1].out - a[1].out).slice(0, 25);
+  document.getElementById("agents").innerHTML = `<table><thead><tr><th>Agent</th><th>Est. cost</th><th>Share</th><th>Requests</th><th>Output</th><th>$ / request</th>` +
+    `<th style="text-align:left">Model mix (cost)</th><th style="text-align:left">Top model</th></tr></thead><tbody>` +
+    agents.map(([a, r]) => {
+      const top = Object.entries(r.model).sort((x, y) => y[1] - x[1])[0];
+      const mix = FAMILIES.filter(f => r.fam[f] > 0).map(f => `<span title="${f} ${pct(r.fam[f] / r.cost)}" style="background:var(--s-${f});flex:${r.fam[f] / r.cost}"></span>`).join("");
+      return `<tr><td>${esc(D.agents[a])}</td><td>${usd(r.cost)}</td><td>${pct(T[11] ? r.cost / T[11] : 0)}</td><td>${num(r.req)}</td><td>${tok(r.out)}</td>` +
+        `<td>${r.req ? usd(r.cost / r.req) : "-"}</td><td style="text-align:left"><span class="mix">${mix}</span></td>` +
+        `<td style="text-align:left">${top ? swatch(fam(+top[0])) + esc(D.models[+top[0]]) : "-"}</td></tr>`;
+    }).join("") + `</tbody></table>`;
+
+  // by effort
+  const byEffort = new Map();
+  for (const c of cube) {
+    let r = byEffort.get(c[3]); if (!r) byEffort.set(c[3], r = [0, 0, 0]);
+    r[0] += c[4]; r[1] += c[6]; r[2] += c[11];
+  }
+  document.getElementById("effort").innerHTML = `<table><thead><tr><th>Effort</th><th>Est. cost</th><th>Share</th><th>Requests</th><th>Output / req</th><th>$ / request</th></tr></thead><tbody>` +
+    [...byEffort].sort((a, b) => b[1][2] - a[1][2]).map(([e, r]) => `<tr><td>${esc(D.efforts[e])}</td><td>${usd(r[2])}</td><td>${pct(T[11] ? r[2] / T[11] : 0)}</td>` +
+      `<td>${num(r[0])}</td><td>${r[0] ? num(r[1] / r[0]) : "-"}</td><td>${r[0] ? usd(r[2] / r[0]) : "-"}</td></tr>`).join("") + `</tbody></table>`;
+
+  // sessions and projects
+  const bySess = new Map(), byProj = new Map();
+  for (const s of sessIn) {
+    let r = bySess.get(s[1]); if (!r) bySess.set(s[1], r = [0, 0, 0, s[0], s[0]]);
+    r[0] += s[2]; r[1] += s[3]; r[2] += s[4]; r[3] = Math.min(r[3], s[0]); r[4] = Math.max(r[4], s[0]);
+  }
+  for (const [i, r] of bySess) {
+    const p = D.sessions[i].project || "";
+    let q = byProj.get(p); if (!q) byProj.set(p, q = [0, 0, 0, 0]);
+    q[0] += r[0]; q[1] += r[1]; q[2] += r[2]; q[3]++;
+  }
+  document.getElementById("sessions").innerHTML = `<table><thead><tr><th>Session</th><th>Est. cost</th><th>Requests</th><th>Output</th><th>Days</th></tr></thead><tbody>` +
+    [...bySess].sort((a, b) => b[1][2] - a[1][2]).slice(0, 15).map(([i, r]) => {
+      const s = D.sessions[i];
+      return `<tr><td class="wrap">${esc(s.title || "(untitled)")}<br><span class="dim">${esc(s.id.slice(0, 8))} · ${esc(shortProject(s.project))}</span></td>` +
+        `<td>${usd(r[2])}</td><td>${num(r[0])}</td><td>${tok(r[1])}</td><td>${fmtDay(days[r[3]])}${r[4] !== r[3] ? " – " + fmtDay(days[r[4]]) : ""}</td></tr>`;
+    }).join("") + `</tbody></table>`;
+  document.getElementById("projects").innerHTML = `<table><thead><tr><th>Project</th><th>Est. cost</th><th>Share</th><th>Sessions</th><th>Requests</th></tr></thead><tbody>` +
+    [...byProj].sort((a, b) => b[1][2] - a[1][2]).slice(0, 15).map(([p, q]) => `<tr><td class="wrap" title="${esc(p)}">${esc(shortProject(p))}</td><td>${usd(q[2])}</td>` +
+      `<td>${pct(T[11] ? q[2] / T[11] : 0)}</td><td>${num(q[3])}</td><td>${num(q[0])}</td></tr>`).join("") + `</tbody></table>`;
+}
+
+function axis(W, H, m, max, fmt, keys, weekly) {
+  const ih = H - m.t - m.b, iw = W - m.l - m.r;
+  let s = "";
+  for (let i = 0; i <= 4; i++) {
+    const y = m.t + ih - ih * i / 4;
+    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}" stroke="var(--${i ? "grid" : "axis"})" stroke-width="1"/>` +
+      `<text x="${m.l - 8}" y="${y + 4}" text-anchor="end">${fmt(max * i / 4)}</text>`;
+  }
+  const step = Math.max(1, Math.ceil(keys.length / 9));
+  for (let i = 0; i < keys.length; i += step) {
+    const x = m.l + iw * (i + 0.5) / keys.length;
+    s += `<text x="${x}" y="${H - 8}" text-anchor="middle">${fmtDay(keys[i])}</text>`;
+  }
+  return s;
+}
+
+function drawBars(el, keys, stack, used, M, weekly) {
+  const W = 1120, H = 320, m = {l: 56, r: 8, t: 10, b: 28};
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const max = niceMax(Math.max(...stack.map(s => used.reduce((a, f) => a + s[f], 0)), 0));
+  const slot = iw / keys.length, bw = Math.max(1, Math.min(28, slot - 2)), gap = slot >= 6 ? 2 : 0;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(M.label)} over time by model family">` + axis(W, H, m, max, M.fmt, keys, weekly);
+  keys.forEach((k, i) => {
+    const x = m.l + slot * i + (slot - bw) / 2;
+    let y = m.t + ih;
+    const segs = used.filter(f => stack[i][f] > 0);
+    segs.forEach((f, j) => {
+      const h = ih * stack[i][f] / max;
+      const hh = Math.max(0, h - (j < segs.length - 1 ? gap : 0));
+      y -= h;
+      const r = j === segs.length - 1 ? Math.min(4, bw / 2, hh) : 0;
+      const yy = y + (h - hh);
+      s += r > 0
+        ? `<path d="M${x},${yy + hh}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + bw - r}Q${x + bw},${yy} ${x + bw},${yy + r}V${yy + hh}Z" fill="var(--s-${f})"/>`
+        : `<rect x="${x}" y="${yy}" width="${bw}" height="${hh}" fill="var(--s-${f})"/>`;
+    });
+    s += `<rect class="hit" data-i="${i}" x="${m.l + slot * i}" y="${m.t}" width="${slot}" height="${ih}" fill="transparent"/>`;
+  });
+  el.innerHTML = s + `</svg>`;
+  const svg = el.firstChild;
+  svg.onmousemove = e => {
+    const t = e.target.closest(".hit"); if (!t) return hideTip();
+    const i = +t.dataset.i, tot = used.reduce((a, f) => a + stack[i][f], 0);
+    showTip(e, `<b>${weekly ? "Week of " : ""}${fmtDay(keys[i])}</b>` + used.filter(f => stack[i][f] > 0).slice().reverse()
+      .map(f => `<div><span>${swatch(f)}${f}</span><span>${M.fmt(stack[i][f])}</span></div>`).join("") +
+      `<div><span class="dim">Total</span><span>${M.fmt(tot)}</span></div>`);
+  };
+  svg.onmouseleave = hideTip;
+}
+
+function drawLine(el, keys, vals, weekly) {
+  const W = 560, H = 220, m = {l: 44, r: 8, t: 10, b: 28};
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const X = i => m.l + iw * (i + 0.5) / keys.length, Y = v => m.t + ih - ih * v;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cache hit rate over time">` + axis(W, H, m, 1, pct, keys, weekly);
+  let d = "", pen = false;
+  vals.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? "L" : "M") + X(i).toFixed(1) + "," + Y(v).toFixed(1); pen = true; });
+  s += `<path d="${d}" fill="none" stroke="var(--seq)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  if (keys.length <= 40) vals.forEach((v, i) => { if (v != null) s += `<circle cx="${X(i)}" cy="${Y(v)}" r="3" fill="var(--seq)" stroke="var(--surface)" stroke-width="2"/>`; });
+  s += `<circle id="hl" r="4" fill="var(--seq)" stroke="var(--surface)" stroke-width="2" style="display:none"/>`;
+  keys.forEach((k, i) => { s += `<rect class="hit" data-i="${i}" x="${m.l + iw * i / keys.length}" y="${m.t}" width="${iw / keys.length}" height="${ih}" fill="transparent"/>`; });
+  el.innerHTML = s + `</svg>`;
+  const svg = el.firstChild, hl = svg.querySelector("#hl");
+  svg.onmousemove = e => {
+    const t = e.target.closest(".hit"); if (!t) return;
+    const i = +t.dataset.i;
+    if (vals[i] == null) { hl.style.display = "none"; return hideTip(); }
+    hl.setAttribute("cx", X(i)); hl.setAttribute("cy", Y(vals[i])); hl.style.display = "";
+    showTip(e, `<b>${weekly ? "Week of " : ""}${fmtDay(keys[i])}</b><div><span>Cache hit rate</span><span>${pct(vals[i])}</span></div>`);
+  };
+  svg.onmouseleave = () => { hl.style.display = "none"; hideTip(); };
+}
+
+function boot() {
+  seg(document.getElementById("range"), RANGES, range, id => { range = +id; try { localStorage.setItem("usage.range", range); } catch (e) {} boot(); });
+  seg(document.getElementById("metric"), METRICS, metric, id => { metric = id; try { localStorage.setItem("usage.metric", metric); } catch (e) {} boot(); });
+  render();
+}
+if (D) boot();
+</script>
+</body>
+</html>

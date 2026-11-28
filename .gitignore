@@ -1,4 +1,5 @@
 archive.sqlite*
+archive.db*
 *.db
 *.sqlite*
 /session-index

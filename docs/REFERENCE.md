@@ -33,8 +33,8 @@ WARNING: when `~/.claude` resolves into a cloud-synced tree (for example `~/Libr
 Before lowering Claude Code's `cleanupPeriodDays`, take a copy of the database outside the synced tree, because the archive then holds the only copy of old transcripts:
 
 ```
-sqlite3 archive.sqlite ".backup /path/outside/sync/snapshot.sqlite"
-# or: sqlite3 archive.sqlite "VACUUM INTO '/path/outside/sync/snapshot.sqlite'"
+sqlite3 archive.db ".backup /path/outside/sync/snapshot.sqlite"
+# or: sqlite3 archive.db "VACUUM INTO '/path/outside/sync/snapshot.sqlite'"
 ```
 
 These commands work on a plaintext archive only; for an encrypted one see [Encryption](#encryption).
@@ -43,8 +43,8 @@ Vector search is a brute-force scan (22 ms p50 at about 15k vectors on an Apple 
 
 ## What gets written where
 
-- Database: `~/.claude/cache/session-archive/archive.sqlite`, with `-wal` and `-shm` while open, `embed.log` (output of the detached `embed`), `wazero-cache/` (compiled SQLite) and `.cloud-sync-warned` in the same folder. A new folder is created mode 0700; the database files and `embed.log` are 0600 (not set on Windows). An existing folder keeps its mode.
-- Only after `encrypt`: `archive.key` next to the database, the unlocked key in `~/.config/session-index/keys/`, and the kept copy `archive.sqlite.plaintext-<UTC timestamp>`.
+- Database: a new install creates `~/.index/archive.db`. An existing archive keeps its place and name: `~/.index/archive.{db,sqlite}` first, then `<claude_dir>/cache/session-archive/archive.{db,sqlite}` (for example `~/.claude/cache/session-archive/archive.sqlite`). Nothing is moved or renamed automatically; `doctor` shows the file in use and warns when `archive.db` and `archive.sqlite` sit side by side. To switch an old archive, stop all sessions, move or rename it to `~/.index/archive.db` (or set `SESSION_INDEX_DB`), and keep the old `-wal`/`-shm` files until `doctor` is clean. `~/.index` is outside the synced profile folders, so other profiles' `search` does not discover it automatically; add it with `--db` or `paths.peers`. `embed.log`, `wazero-cache/` and `.cloud-sync-warned` are written in the archive's folder. A new folder is created mode 0700; the database files and `embed.log` are 0600 (not set on Windows). An existing folder keeps its mode.
+- Only after `encrypt`: `archive.key` next to the database, the unlocked key in `~/.config/session-index/keys/`, and the kept copy `<archive file>.plaintext-<UTC timestamp>`.
 - `~/.claude/settings.json`: three async hook entries (`Stop`, `SubagentStop`, `SessionEnd`) running `<path of the session-index binary> ingest --stdin-hook --embed` (timeout 10 s). Existing hooks are kept. A one-time backup is written to `~/.claude/settings.json.bak-session-index`.
 - Only with `install-hooks --launchd`: `~/Library/LaunchAgents/session-index.sweep.plist`, which runs `session-index sweep --embed` at load and every 600 s (log at `~/.claude/cache/session-archive/sweep.log`).
 - `~/.claude/projects` is only read, never modified (`restore --in-place` is the only command that writes there, and only when asked).
@@ -66,7 +66,7 @@ Embeddings and summaries go through a provider. With no configuration the behavi
 
 ```json
 {
-  "paths": {"db": "~/.claude/cache/session-archive/archive.sqlite", "claude_dir": "~/.claude", "root": "~/.claude/projects",
+  "paths": {"db": "~/.claude/cache/session-archive/archive.db", "claude_dir": "~/.claude", "root": "~/.claude/projects",
             "key_dir": "~/.config/session-index/keys", "peers": []},
   "search": {"default_k": 10, "rrf_k": 60, "embed_timeout_ms": 3000, "max_terms": 24},
   "ingest": {"backoff_seconds": 30},
@@ -148,13 +148,15 @@ Cost guards (they apply to every provider; they default to off for local provide
 
 ## Multi-profile archives
 
-Each Claude profile (`<profiles>/<name>/`, for example `desktop`, `laptop`, `default`) keeps its own complete `cache/session-archive/archive.sqlite` (raw lines plus index) in the synced tree. A machine's own profile name is the basename of the resolved `~/.claude`; the profiles directory is its parent (when `~/.claude` is a plain directory the name is `default` and peer discovery is off).
+Each Claude profile (`<profiles>/<name>/`, for example `desktop`, `laptop`, `default`) keeps its own complete `cache/session-archive/archive.db` (raw lines plus index) in the synced tree. A machine's own profile name is the basename of the resolved `~/.claude`; the profiles directory is its parent (when `~/.claude` is a plain directory the name is `default` and peer discovery is off).
 
 - Indexer: the machine that runs the sweep. `session-index sweep --all-profiles --embed` walks `<profiles>/*/projects`, labels every file and session with its profile directory name and writes them into that machine's archive; `sweep --root DIR --profile NAME` does one root. Hooks and `backfill` use the own profile (`--profile NAME` overrides). `files.profile` and `sessions.profile` are added by an additive migration; existing rows are backfilled with the own profile name.
-- Readers: `session-index search` also opens every other `<profiles>/*/cache/session-archive/archive.sqlite` read-only. Add archives with `--db PATH` (repeatable) or replace discovery with `SESSION_INDEX_PEERS` (colon-separated paths). A peer that cannot be opened (sync in progress, malformed) is reported on stderr and skipped. The query is embedded once; vector hits are merged by distance, FTS hits by reciprocal rank, hybrid by RRF over all legs, and hits are deduplicated by session id (best hit wins). A peer whose `meta.embedder_fingerprint` differs from the own one is searched with FTS only (warning on stderr). `--profile NAME` keeps only that profile's sessions (applied after ranking, with a larger candidate pool). Text output shows the profile after the date; `--json` has a `profile` field.
-- Every writer (`ingest`, `sweep`, `backfill`, `embed`, `rebuild-derived`) runs `PRAGMA wal_checkpoint(TRUNCATE)` before closing so the synced `archive.sqlite` is complete without its `-wal` (skipped silently if another writer holds the database).
+- Readers: `session-index search` also opens every other `<profiles>/*/cache/session-archive/archive.db` (or older `archive.sqlite`) read-only. Add archives with `--db PATH` (repeatable) or replace discovery with `SESSION_INDEX_PEERS` (colon-separated paths). A peer that cannot be opened (sync in progress, malformed) is reported on stderr and skipped. The query is embedded once; vector hits are merged by distance, FTS hits by reciprocal rank, hybrid by RRF over all legs, and hits are deduplicated by session id (best hit wins). A peer whose `meta.embedder_fingerprint` differs from the own one is searched with FTS only (warning on stderr). `--profile NAME` keeps only that profile's sessions (applied after ranking, with a larger candidate pool). Text output shows the profile after the date; `--json` has a `profile` field.
+- Every writer (`ingest`, `sweep`, `backfill`, `embed`, `rebuild-derived`) runs `PRAGMA wal_checkpoint(TRUNCATE)` before closing so the synced archive file is complete without its `-wal` (skipped silently if another writer holds the database).
 - A machine that only searches needs only the `session-index` binary; the embedding provider (by default Ollama with `embeddinggemma`) is optional (needed only for vector queries, otherwise use `--mode fts`).
 - Skill: `skills/session-search/SKILL.md` is embedded in the binary. `install-hooks --skill` copies it to `<profiles>/<own>/skills/session-search/SKILL.md`; `--skill-all-profiles` copies it into every profile directory (creating `skills/session-search/`).
+- Usage skills: `usage-report`, `usage-dashboard`, `model-efficiency` and `session-cost` are embedded and installed the same way. They drive `session-index usage`.
+- Agent: `agents/session-searcher.md` is embedded too. `install-hooks --agent` copies it to `<profiles>/<own>/agents/session-searcher.md`; the plugin carries it in `agents/`. It is a read-only subagent that answers questions about past sessions with `search --json` and `show`, instead of grepping transcript files.
 
 ## Assets, restore fidelity, tool outputs and summaries
 
@@ -182,17 +184,17 @@ Because transcripts are archived losslessly (raw lines are stored in `records.ra
 Off by default. `session-index encrypt` encrypts the whole archive file (raw lines, FTS indexes, vectors, and its journal or WAL) with the SQLite driver's Adiantum VFS (`vfs/adiantum`, 4 KiB blocks). The file keeps its name, `archive.sqlite`.
 
 - Key: 32 random bytes. `archive.key`, next to the archive, holds the key locked with your passphrase (Argon2id: time 3, memory 64 MiB, 4 threads; XChaCha20-Poly1305) and syncs with the archive. The unlocked key is cached per machine in `~/.config/session-index/keys/<key id>.key` (mode 0600), so hooks and search run without a prompt. `SESSION_INDEX_KEY_DIR` moves that directory; keep it out of any synced tree.
-- `encrypt [--wait 30s] [--recover]` asks for a new passphrase twice (at least 8 characters; one line from stdin when stdin is not a terminal), writes the key file, waits up to `--wait` for sole access to the archive, copies it with `VACUUM INTO`, verifies the copy (`PRAGMA integrity_check`, same tables, same row counts) and swaps the files. Embeddings and summaries are copied, not rebuilt. The plaintext file stays as `archive.sqlite.plaintext-<UTC timestamp>`: nothing deletes it, and `doctor` warns while it exists. It needs free disk space about the size of the archive. A 1.3 GB archive took about 20 s on an Apple M1 Ultra (2026-11).
-- `decrypt [--wait 30s] [--recover]` is the reverse. The encrypted file stays as `archive.sqlite.encrypted-<UTC timestamp>` and the key file stays, so a later `encrypt` reuses it (it asks for the same passphrase).
+- `encrypt [--wait 30s] [--recover]` asks for a new passphrase twice (at least 8 characters; one line from stdin when stdin is not a terminal), writes the key file, waits up to `--wait` for sole access to the archive, copies it with `VACUUM INTO`, verifies the copy (`PRAGMA integrity_check`, same tables, same row counts) and swaps the files. Embeddings and summaries are copied, not rebuilt. The plaintext file stays as `<archive file>.plaintext-<UTC timestamp>`: nothing deletes it, and `doctor` warns while it exists. It needs free disk space about the size of the archive. A 1.3 GB archive took about 20 s.
+- `decrypt [--wait 30s] [--recover]` is the reverse. The encrypted file stays as `<archive file>.encrypted-<UTC timestamp>` and the key file stays, so a later `encrypt` reuses it (it asks for the same passphrase).
 - `unlock` asks for the passphrase once and caches the key for the own archive and for every peer archive that has a key file. Run it once on each other machine. `lock` removes the cached keys from this machine.
 - An archive that does not exist yet is created encrypted when `archive.key` is already next to its path.
-- While `encrypt` or `decrypt` runs, `archive.sqlite.migrating` exists and every other open of the archive fails. A run that was interrupted is undone by the next `encrypt` or `decrypt`, or by `--recover` alone.
+- While `encrypt` or `decrypt` runs, `<archive file>.migrating` exists and every other open of the archive fails. A run that was interrupted is undone by the next `encrypt` or `decrypt`, or by `--recover` alone.
 - On a machine where the archive is locked, commands fail with `archive is encrypted and locked on this machine (run: session-index unlock)`. Hooks exit 0 and archive nothing; the `Stop` hook also prints a `systemMessage` that says so. After `unlock`, `session-index sweep` picks up what was missed.
 - `doctor` prints `encryption: off` or `encryption: on (key <id>, unlocked on this machine)` (or `LOCKED on this machine`).
 - Before encrypting, every `session-index` binary that opens the archive (the hooks on each machine, a `session-archive` link) must be a version that has these commands. Older versions cannot open an encrypted archive.
 - What it protects: the file at rest (the copy at the sync provider, backups, other accounts on the machine). What it does not: software running as you on an unlocked machine, which can read the cached key. Adiantum is deterministic and not authenticated: a modified file is not detected, and someone who sees successive versions of the file can tell which blocks changed.
 - There is no recovery without the passphrase. A new machine needs both `archive.key` and the passphrase, so back up the key file with the archive.
-- The `sqlite3` command and other SQLite tools cannot read an encrypted archive. For a snapshot, copy `archive.sqlite` and `archive.key` while no session is writing.
+- The `sqlite3` command and other SQLite tools cannot read an encrypted archive. For a snapshot, copy the archive file and `archive.key` while no session is writing.
 - Tested on macOS only.
 
 ## Renamed from session-archive
@@ -215,3 +217,22 @@ Chosen: `github.com/ncruces/go-sqlite3` v0.21.3 (pure Go, WASM SQLite, no cgo) w
 - `go vet ./... && go test ./...` run checks and tests
 - `SESSION_INDEX_BENCH_VECS=/path/to/vectors.f32 go test ./bench/ -run TestKNN -v` run the KNN micro-benchmark (raw little-endian float32 rows of 768 values; skipped when the variable is unset)
 - `go run ./bench/labeled_eval --queries FILE.json` run the labeled retrieval eval against your own archive (or set `SESSION_INDEX_LABELED_QUERIES`, which also enables the router category test in `internal/search`). The labeled query set is not part of the repository: it is derived from private sessions.
+
+## Usage and cost
+
+`session-index usage` reports token usage from the `usage` table, which holds one row per part of one API response.
+
+- **Counted once.** Claude Code writes one transcript line per content block and repeats the response's usage on each, and a resumed or forked session copies earlier lines. Rows are keyed by the API message id, so a response counts once. The final counts win over the placeholder on the first streamed line, and a fork's copy stays charged to the session that made the response. When copies carry no fork marker (rare), the session archived first keeps it; totals are unaffected.
+- **Parts.** `main` is the model that produced the message. `advisor` is the advisor model's calls inside the response. `declined` is an attempt that a fallback model replaced; it is priced like any other attempt, which can overstate it, because an attempt declined before any output may not be billed. Parts come from `usage.iterations`; the top-level usage of a line leaves the advisor and declined attempts out.
+- **Per row:** session, transcript file (so kind and agent id), timestamp, model, agent type, skill, effort, speed, inference geography, input, output, cache read, 5-minute and 1-hour cache writes, thinking tokens, web searches and fetches.
+- **Cost** is computed when a report runs, never stored: the first-party Claude API list price copied from the [pricing page](https://platform.claude.com/docs/en/about-claude/pricing) on the date in `internal/usage/pricing.go` (`PricingAsOf`). It applies the Claude Haiku 5.5 long-prompt prices, fast mode, US-only inference and web search charges. Models that are not Claude cost $0; a Claude model missing from the table is reported as unpriced tokens. A subscription is not billed per token, so the figure is an estimate of weight, not a bill.
+
+| Command | What it does |
+|---|---|
+| `usage [--by DIMS] [filters] [--limit 30] [--json]` | Totals grouped by `model` (default), `family`, `day`, `week`, `month`, `session`, `project`, `agent`, `agent_id`, `kind`, `skill`, `effort`, `profile`, `part`, or several joined with commas; `none` for totals only |
+| `usage dashboard [--out FILE] [filters]` | Writes a self-contained HTML page (default `usage-dashboard.html` next to the archive, readable by the owner only) and prints its path |
+| `usage backfill [--full]` | Derives usage rows for lines archived before the table existed. It reads `records.raw` and writes only the `usage` table and its marker; safe to run again |
+
+Filters: `--since`, `--until` (`7d`, `24h` or `YYYY-MM-DD`), `--project`, `--model`, `--session`, `--agent` (`main` for the main thread), `--kind`, `--profile`.
+
+New lines get their usage rows during ingest. An archive that already had history needs `usage backfill` once; until then `usage` prints a reminder on stderr. Install the new binary before the backfill: lines archived later by an older binary get no usage rows, and running `usage backfill` again picks them up.

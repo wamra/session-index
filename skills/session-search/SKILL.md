@@ -19,7 +19,7 @@ session-index search "<query>" [--mode fts] [--profile NAME] [--since 30d] [--js
 - Use `--mode fts` for exact tokens (error strings, file names, ids).
 - `--profile NAME` keeps only sessions from one profile (for example `laptop`).
 - `--since 30d` (also `24h`, `YYYY-MM-DD`) limits by date; `--k N` sets how many sessions to return; `--project SUBSTR`, `--role user|assistant`, `--kind main|subagent|workflow|plan` filter further.
-- `--json` prints machine-readable hits (session_id, profile, project, title, score, chunk, ts).
+- `--json` prints machine-readable hits (session_id, profile, project, title, score, chunk, ts, record_uuid; pass record_uuid to `show --around` to open the session at the hit).
 - The vector route needs Ollama running with the `embeddinggemma` model. Prose queries fall back to FTS and report `route: fts-fallback` when Ollama is down or the model is missing; identifier-shaped queries use FTS first and fall back to the vector route only when FTS finds nothing. Use `--mode fts` explicitly to skip the embedding attempt.
 
 Each hit line shows: score, date, profile, short session id, project, title, snippet.

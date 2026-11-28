@@ -87,6 +87,23 @@ func TestCLISummarizeFilesShowSearchDoctor(t *testing.T) {
 	if code, out, _ = runCLI(t, "search", "zorblax", "--mode", "fts"); code != 0 || !strings.Contains(out, "[summary] Build output") {
 		t.Fatalf("summary marker: %q", out)
 	}
+	// a hit names its record, and show opens the session there; a record without
+	// message text (a tool result) is accepted too and centres on the nearest message
+	code, out, _ = runCLI(t, "search", "zebrafish", "--mode", "fts", "--json")
+	var js struct {
+		Hits []struct {
+			SessionID string `json:"session_id"`
+			UUID      string `json:"record_uuid"`
+		} `json:"hits"`
+	}
+	if err := json.Unmarshal([]byte(out), &js); code != 0 || err != nil || len(js.Hits) == 0 || js.Hits[0].UUID != "u1" {
+		t.Fatalf("record_uuid: %v %q", err, out)
+	}
+	for _, u := range []string{js.Hits[0].UUID, "u10"} {
+		if code, out, e := runCLI(t, "show", js.Hits[0].SessionID, "--around", u, "--n", "2"); code != 0 || out == "" {
+			t.Fatalf("show --around %s: %d %q %q", u, code, out, e)
+		}
+	}
 	code, out, _ = runCLI(t, "search", "narwhalprotocol", "--mode", "fts", "--json")
 	if code != 0 || !strings.Contains(out, `"kind": "memory"`) || !strings.Contains(out, "memory:proj") {
 		t.Fatalf("memory search: %q", out)

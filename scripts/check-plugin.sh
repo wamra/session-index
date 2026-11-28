@@ -12,10 +12,9 @@ done
 [ -z "$(find "$OUT/bin" -type f ! -perm -u+x)" ] || fail "a file in bin/ is not executable"
 [ ! -e "$OUT/plugins" ] || fail "nested plugins/ must not be shipped"
 [ -z "$(find "$OUT" -name plugin.json -not -path "$OUT/.claude-plugin/plugin.json")" ] || fail "more than one plugin.json: the tree must hold one plugin"
-for f in LICENSE THIRD_PARTY_NOTICES.md README.md skills/session-search/SKILL.md; do
+for f in LICENSE README.md skills/session-search/SKILL.md; do
   [ -s "$OUT/$f" ] || fail "missing or empty $f"
 done
-grep -q 'UNKNOWN' "$OUT/THIRD_PARTY_NOTICES.md" && echo "check-plugin: note: THIRD_PARTY_NOTICES.md lists a module as UNKNOWN" >&2 || true
 [ "$(du -sk "$OUT" | cut -f1)" -lt 120000 ] || fail "tree is larger than 120 MB"
 node - "$OUT" <<'JS' || fail "manifest check failed"
 const fs = require('fs'), out = process.argv[2]

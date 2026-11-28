@@ -171,3 +171,32 @@ CREATE TABLE IF NOT EXISTS summaries (
 );
 
 INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '1');
+
+-- One row per part of one API response (see internal/usage). Derived from
+-- records.raw; "session-index usage backfill" rebuilds it.
+CREATE TABLE IF NOT EXISTS usage (
+  message_id TEXT NOT NULL,
+  part TEXT NOT NULL,
+  record_id INTEGER NOT NULL,
+  file_id INTEGER NOT NULL,
+  session_id TEXT NOT NULL,
+  forked INTEGER NOT NULL DEFAULT 0,
+  ts TEXT,
+  model TEXT,
+  agent_type TEXT,
+  skill TEXT,
+  effort TEXT,
+  speed TEXT,
+  geo TEXT,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_5m_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_1h_tokens INTEGER NOT NULL DEFAULT 0,
+  thinking_tokens INTEGER NOT NULL DEFAULT 0,
+  web_search INTEGER NOT NULL DEFAULT 0,
+  web_fetch INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (message_id, part)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
+CREATE INDEX IF NOT EXISTS usage_session ON usage(session_id);

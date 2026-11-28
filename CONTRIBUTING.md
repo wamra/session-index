@@ -17,7 +17,6 @@ touch your own archive or Claude Code profile. The tests use temporary directori
 network calls.
 
 The plugin build and its checks are `scripts/build-plugin.sh OUT` and `scripts/check-plugin.sh OUT`.
-After a dependency change, run `scripts/gen-notices.sh` to refresh `THIRD_PARTY_NOTICES.md`.
 
 ## Pull requests
 

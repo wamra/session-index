@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/wamra/session-index/internal/hooks"
 	"github.com/wamra/session-index/internal/jsonl"
 	"github.com/wamra/session-index/internal/launchd"
+	"github.com/wamra/session-index/internal/paths"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/store"
 	"github.com/wamra/session-index/internal/summarize"
@@ -115,6 +117,9 @@ func cmdStats(args []string, out, errw io.Writer) int {
 	ctx := context.Background()
 	db := st.DB()
 	fmt.Fprintf(out, "db: %s (%s)\n", st.Path(), humanBytes(dbSize(st.Path())))
+	if other := otherArchive(st.Path()); other != "" {
+		fmt.Fprintf(out, "WARNING: %s also exists but is not used; the archive in use is %s (move or merge it yourself; nothing is renamed automatically)\n", other, filepath.Base(st.Path()))
+	}
 	for _, t := range []string{"files", "records", "messages", "chunks", "chunk_vec", "chunk_fts", "tool_fts", "sessions", "assets", "file_changes", "tool_outputs", "summaries"} {
 		v, err := scalar(ctx, db, `SELECT count(*) FROM `+t)
 		if err != nil {
@@ -270,6 +275,9 @@ func cmdDoctor(args []string, out, errw io.Writer) int {
 	ctx := context.Background()
 	db := st.DB()
 	fmt.Fprintf(out, "db: %s (%s)\n", st.Path(), humanBytes(dbSize(st.Path())))
+	if other := otherArchive(st.Path()); other != "" {
+		fmt.Fprintf(out, "WARNING: %s also exists but is not used; the archive in use is %s (move or merge it yourself; nothing is renamed automatically)\n", other, filepath.Base(st.Path()))
+	}
 	doctorEncryption(st.Path(), out)
 	if cloudStorage(st.Path()) {
 		fmt.Fprintf(out, "WARNING: database appears to be under a cloud-synced folder: sync churn and conflict risk on a live WAL database; relocate with SESSION_INDEX_DB and keep snapshots (see docs/REFERENCE.md, Database location)\n")
@@ -325,12 +333,23 @@ func cmdDoctor(args []string, out, errw io.Writer) int {
 	}
 
 	sp := settingsPathDefault()
-	if hooks.HasHook(sp) {
-		fmt.Fprintf(out, "hooks: present in %s\n", sp)
-	} else {
+	plugin := hooks.PluginEnabled(pluginSettingsFiles(sp)...)
+	switch {
+	case plugin && hooks.HasHook(sp):
 		ok = false
-		fmt.Fprintf(out, "hooks: NOT installed in %s\n", sp)
+		fmt.Fprintf(out, "WARNING: hooks: the session-index plugin is enabled AND %s has the ingest hooks, so every event runs twice; remove the entries from settings.json (the plugin owns the lifecycle)\n", sp)
+	case plugin:
+		fmt.Fprintln(out, "hooks: provided by the session-index plugin")
+	case hooks.HasHook(sp):
+		fmt.Fprintf(out, "hooks: present in %s\n", sp)
+	default:
+		ok = false
+		fmt.Fprintf(out, "hooks: NOT installed in %s (install the plugin, or run session-index install-hooks)\n", sp)
 	}
+	if plugin {
+		doctorPluginBinary(sp, out)
+	}
+	doctorLastIngest(ctx, db, out)
 	pp := plistPathDefault()
 	if _, err := os.Stat(pp); err == nil {
 		fmt.Fprintf(out, "launchd: plist present at %s (optional)\n", pp)
@@ -341,6 +360,46 @@ func cmdDoctor(args []string, out, errw io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// doctorPluginBinary prints the version of the binary the plugin runs for its
+// hooks next to this binary's version; a difference is informational.
+func doctorPluginBinary(settingsPath string, out io.Writer) {
+	dir := hooks.PluginInstallPath(settingsPath)
+	if dir == "" {
+		fmt.Fprintln(out, "plugin binary: install path not recorded in installed_plugins.json")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, "sh", filepath.Join(dir, "bin", "session-index"), "version").Output()
+	if err != nil {
+		fmt.Fprintf(out, "WARNING: plugin binary: cannot run %s: %v\n", filepath.Join(dir, "bin", "session-index"), err)
+		return
+	}
+	pv := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(b)), "session-index"))
+	self := versionString()
+	note := "same as this binary"
+	if pv != self {
+		note = "this binary is " + self
+	}
+	fmt.Fprintf(out, "plugin binary: %s (%s; %s)\n", pv, dir, note)
+}
+
+// doctorLastIngest prints when a transcript file was last ingested, the
+// quickest way to see whether the hooks are firing.
+func doctorLastIngest(ctx context.Context, db *sql.DB, out io.Writer) {
+	v, err := scalar(ctx, db, `SELECT COALESCE(max(last_seen),'') FROM files WHERE kind IN ('main','subagent','workflow')`)
+	if err != nil || v == "" {
+		fmt.Fprintln(out, "last ingest: never")
+		return
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		fmt.Fprintf(out, "last ingest: %s\n", v)
+		return
+	}
+	fmt.Fprintf(out, "last ingest: %s (%s ago)\n", v, time.Since(t).Round(time.Second))
 }
 
 // doctorFTS integrity-checks every FTS5 table, and with full also runs PRAGMA
@@ -625,4 +684,22 @@ func warnCloudOnce(dbFile string, errw io.Writer) {
 	}
 	fmt.Fprintf(errw, "session-index: warning: the archive database %s appears to be under a cloud-synced folder (a path through Library/CloudStorage or Library/Mobile Documents, or a folder named OneDrive*, Dropbox, Google Drive or iCloud Drive). Sync clients can upload a live WAL database mid-write or create conflict copies; set SESSION_INDEX_DB or paths.db in config.json to a local path outside the synced tree. This is shown once; `session-index doctor` repeats it.\n", dbFile)
 	_ = os.WriteFile(marker, []byte("cloud-sync warning shown\n"), 0o600)
+}
+
+// otherArchive returns the sibling archive file that is not in use, when both
+// archive.db and archive.sqlite exist next to each other.
+func otherArchive(used string) string {
+	dir := filepath.Dir(used)
+	for _, n := range []string{paths.ArchiveName, paths.LegacyArchiveName} {
+		p := filepath.Join(dir, n)
+		if p == used {
+			continue
+		}
+		if _, err := os.Stat(p); err == nil {
+			if _, err := os.Stat(used); err == nil {
+				return p
+			}
+		}
+	}
+	return ""
 }

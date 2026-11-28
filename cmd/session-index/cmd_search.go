@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,7 @@ type jsonHit struct {
 	TS        string  `json:"ts"`
 	Role      string  `json:"role"`
 	Kind      string  `json:"kind"`
+	UUID      string  `json:"record_uuid,omitempty"`
 }
 
 // kindMarker prefixes hits that are not plain transcript text.
@@ -62,11 +64,13 @@ func (r *repeatFlag) String() string     { return strings.Join(*r, ",") }
 func (r *repeatFlag) Set(v string) error { *r = append(*r, v); return nil }
 
 // peerName labels an explicit archive path: <profile> for
-// <profile>/cache/session-archive/archive.sqlite, else the file stem.
+// <profile>/cache/session-archive/archive.db (or archive.sqlite), else the file stem.
 func peerName(p string) string {
-	suffix := string(filepath.Separator) + paths.ArchiveRel
-	if strings.HasSuffix(p, suffix) {
-		return filepath.Base(strings.TrimSuffix(p, suffix))
+	for _, rel := range []string{paths.ArchiveRel, paths.LegacyArchiveRel} {
+		suffix := string(filepath.Separator) + rel
+		if strings.HasSuffix(p, suffix) {
+			return filepath.Base(strings.TrimSuffix(p, suffix))
+		}
 	}
 	b := filepath.Base(p)
 	return strings.TrimSuffix(b, filepath.Ext(b))
@@ -74,7 +78,7 @@ func peerName(p string) string {
 
 // searchPeers lists the peer archives to search: SESSION_INDEX_PEERS
 // (colon-separated paths) or paths.peers of config.json replaces automatic discovery of
-// <profiles>/*/cache/session-archive/archive.sqlite; --db paths are added.
+// <profiles>/*/cache/session-archive/archive.db (or archive.sqlite); --db paths are added.
 func searchPeers(extra []string, errw io.Writer) []paths.Peer {
 	var peers []paths.Peer
 	if list := resolvedPaths().Peers; len(list) > 0 {
@@ -102,8 +106,10 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	kind := fs.String("kind", "", "main|subagent|workflow|plan")
 	asJSON := fs.Bool("json", false, "print JSON")
 	profile := fs.String("profile", "", "only sessions of this profile")
+	perSession := fs.Int("per-session", 1, "hits kept per session (default 1: the best chunk; raise to see every place a token occurs in a session)")
+	oldest := fs.Bool("oldest", false, "order hits oldest first instead of best first (finds where a token first appeared; combine with --per-session and a large --k)")
 	var dbs repeatFlag
-	fs.Var(&dbs, "db", "extra archive.sqlite to search (repeatable)")
+	fs.Var(&dbs, "db", "extra archive database to search (repeatable)")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return 2
@@ -149,7 +155,7 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 		mode = &m
 	}
 	hits, route, err := search.Run(context.Background(), st, emb, strings.Join(pos, " "), search.Opts{
-		Mode: *mode, K: *k, Since: st0, Project: *project, Role: *role, Kind: *kind,
+		Mode: *mode, K: *k, Since: st0, Project: *project, Role: *role, Kind: *kind, PerSession: *perSession, Oldest: *oldest,
 		Profile: *profile, Peers: searchPeers(dbs, errw), OwnName: ownName,
 		Warn: func(m string) { fmt.Fprintf(errw, "search: warning: %s\n", m) },
 	})
@@ -169,7 +175,7 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	if *asJSON {
 		jh := make([]jsonHit, 0, len(hits))
 		for _, h := range hits {
-			jh = append(jh, jsonHit{h.SessionID, h.Profile, h.Project, h.Title, h.Score, h.Chunk, h.ChunkID, h.TS, h.Role, h.Kind})
+			jh = append(jh, jsonHit{h.SessionID, h.Profile, h.Project, h.Title, h.Score, h.Chunk, h.ChunkID, h.TS, h.Role, h.Kind, h.UUID})
 		}
 		b, err := json.MarshalIndent(map[string]any{"hits": jh, "route": route}, "", "  ")
 		if err != nil {
@@ -245,6 +251,7 @@ func cmdShow(args []string, out, errw io.Writer) int {
 	around := fs.String("around", "", "record UUID to center on")
 	n := fs.Int("n", 20, "number of messages (0 = all)")
 	changes := fs.Bool("changes", false, "list the session's file changes grouped by file")
+	find := fs.String("find", "", "list, oldest first, every record of the session whose tool input or output text contains TEXT, with the text around the match (the way to verify where a token first appeared)")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil || len(pos) != 1 {
 		fmt.Fprintln(errw, "show: exactly one SESSION_ID is required")
@@ -264,6 +271,9 @@ func cmdShow(args []string, out, errw io.Writer) int {
 	}
 	if _, rel := paths.SplitDocSession(sid); rel != "" {
 		return showDoc(ctx, st, sid, rel, out, errw)
+	}
+	if *find != "" {
+		return showFind(ctx, st.DB(), sid, *find, out, errw)
 	}
 	if *changes {
 		return showChanges(ctx, st.DB(), sid, out, errw)
@@ -325,6 +335,19 @@ func cmdShow(args []string, out, errw io.Writer) int {
 			}
 		}
 		if idx < 0 {
+			// A hit on a record without message text (a tool result, a
+			// summary source): centre on the nearest message after it.
+			var rid int64
+			if st.DB().QueryRowContext(ctx, `SELECT id FROM records WHERE uuid=? AND session_id=? ORDER BY superseded, id LIMIT 1`, *around, sid).Scan(&rid) == nil {
+				for i, m := range msgs {
+					idx = i
+					if m.recID >= rid {
+						break
+					}
+				}
+			}
+		}
+		if idx < 0 {
 			fmt.Fprintf(errw, "show: uuid %s has no user/assistant text in session %s\n", *around, sid)
 			return 1
 		}
@@ -353,6 +376,41 @@ func cmdShow(args []string, out, errw io.Writer) int {
 			fmt.Fprintf(out, "  [tool output summary] %s\n", snippet(sm, 400))
 		}
 		fmt.Fprintln(out)
+	}
+	return 0
+}
+
+// showFind prints every record of the session whose indexed tool text
+// contains needle, oldest first, with the text around the first match.
+func showFind(ctx context.Context, db *sql.DB, sid, needle string, out, errw io.Writer) int {
+	rows, err := db.QueryContext(ctx, `SELECT COALESCE(r.ts,''), COALESCE(r.uuid,''), COALESCE(r.type,''), t.text
+		FROM tool_fts t JOIN records r ON r.id=t.record_id
+		WHERE r.session_id=? AND r.superseded=0 AND instr(t.text, ?) > 0
+		ORDER BY (r.ts IS NULL OR r.ts=''), r.ts, r.id`, sid, needle)
+	if err != nil {
+		fmt.Fprintf(errw, "show: %v\n", err)
+		return 1
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var ts, uuid, typ, text string
+		if err := rows.Scan(&ts, &uuid, &typ, &text); err != nil {
+			fmt.Fprintf(errw, "show: %v\n", err)
+			return 1
+		}
+		i := strings.Index(text, needle)
+		lo, hi := max(i-160, 0), min(i+len(needle)+160, len(text))
+		fmt.Fprintf(out, "%s %s [%s]\n  %s\n", ts, uuid, typ, strings.ReplaceAll(strings.ToValidUTF8(text[lo:hi], ""), "\n", " "))
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		fmt.Fprintf(errw, "show: %v\n", err)
+		return 1
+	}
+	if n == 0 {
+		fmt.Fprintf(errw, "show: %q not found in the tool text of session %s\n", needle, sid)
+		return 1
 	}
 	return 0
 }

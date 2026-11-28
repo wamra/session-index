@@ -196,3 +196,44 @@ func TestCommandQuotesPathsWithSpaces(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestPluginEnabled(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	on := write("on.json", `{"enabledPlugins":{"session-index@session-index":true,"other@x":false}}`)
+	off := write("off.json", `{"enabledPlugins":{"session-index@session-index":false}}`)
+	search := write("search.json", `{"enabledPlugins":{"session-index-search@session-index":true}}`)
+	bad := write("bad.json", `{`)
+	none := write("none.json", `{}`)
+	missing := filepath.Join(dir, "missing.json")
+	if !PluginEnabled(none, on) || !PluginEnabled(missing, bad, on) {
+		t.Fatal("enabled plugin not found")
+	}
+	if PluginEnabled(off, search, bad, none, missing) {
+		t.Fatal("disabled or other plugin counted as enabled")
+	}
+}
+
+func TestPluginInstallPath(t *testing.T) {
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "settings.json")
+	if got := PluginInstallPath(settings); got != "" {
+		t.Fatalf("no registry: got %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reg := `{"plugins":{"other@m":[{"installPath":"/x"}],"session-index@wammy-plugins":[{"installPath":"/p/si"}]}}`
+	if err := os.WriteFile(filepath.Join(dir, "plugins", "installed_plugins.json"), []byte(reg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := PluginInstallPath(settings); got != "/p/si" {
+		t.Fatalf("got %q", got)
+	}
+}

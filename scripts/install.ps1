@@ -13,6 +13,6 @@ Push-Location $root
 try { go build -ldflags '-s -w' -o $exe ./cmd/session-index } finally { Pop-Location }
 & $exe version
 if ($env:Path -notlike "*$BinDir*") { Write-Host "NOTE: add $BinDir to your PATH." }
-if (-not $NoHooks) { & $exe install-hooks --skill }
+if (-not $NoHooks) { & $exe install-hooks --skill --agent; if ($LASTEXITCODE -ne 0) { Write-Host "NOTE: hooks were not installed (the session-index plugin may be enabled; see install-hooks output)." } }
 & $exe doctor
 Write-Host 'Next: session-index backfill --embed'

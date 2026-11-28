@@ -187,3 +187,55 @@ func backupOnce(path string) error {
 	}
 	return os.WriteFile(bak, b, 0o600)
 }
+
+// PluginPrefix starts the key of the session-index plugin in enabledPlugins
+// ("session-index@<marketplace>").
+const PluginPrefix = "session-index@"
+
+// PluginEnabled reports whether any of the settings files enables the
+// session-index plugin. The plugin registers the same ingest hook, so with it
+// enabled the hooks must not also be written to settings.json.
+func PluginEnabled(settingsPaths ...string) bool {
+	for _, sp := range settingsPaths {
+		b, err := os.ReadFile(sp)
+		if err != nil {
+			continue
+		}
+		var root struct {
+			Enabled map[string]any `json:"enabledPlugins"`
+		}
+		if json.Unmarshal(b, &root) != nil {
+			continue
+		}
+		for k, v := range root.Enabled {
+			if on, _ := v.(bool); on && strings.HasPrefix(k, PluginPrefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// PluginInstallPath returns the install directory of the enabled
+// session-index plugin as recorded in plugins/installed_plugins.json next to
+// settingsPath, or "" when it is not recorded.
+func PluginInstallPath(settingsPath string) string {
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(settingsPath), "plugins", "installed_plugins.json"))
+	if err != nil {
+		return ""
+	}
+	var root struct {
+		Plugins map[string][]struct {
+			InstallPath string `json:"installPath"`
+		} `json:"plugins"`
+	}
+	if json.Unmarshal(b, &root) != nil {
+		return ""
+	}
+	for k, v := range root.Plugins {
+		if strings.HasPrefix(k, PluginPrefix) && len(v) > 0 && v[0].InstallPath != "" {
+			return v[0].InstallPath
+		}
+	}
+	return ""
+}

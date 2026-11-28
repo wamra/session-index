@@ -17,8 +17,9 @@ cp "$MOD/hooks/register.ts" "$OUT/hooks/"
 # The engine names a mod's tools mcp__<plugin>__<name> and the mod ships inside the "session-index"
 # plugin, so the tool.call matchers (and the option name in the error text) follow that name.
 perl -pi -e 's/mcp__session-index-search__/mcp__session-index__/g; s/session-index-search "binary"/session-index "binary"/g' "$OUT/hooks/register.ts"
-cp "$ROOT/skills/session-search/SKILL.md" "$OUT/skills/session-search/"
-cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$ROOT/README.md" "$OUT/"
+for d in "$ROOT"/skills/*/; do mkdir -p "$OUT/skills/$(basename "$d")" && cp "$d/SKILL.md" "$OUT/skills/$(basename "$d")/"; done
+mkdir -p "$OUT/agents" && cp "$ROOT"/agents/*.md "$OUT/agents/"
+cp "$ROOT/LICENSE" "$ROOT/README.md" "$OUT/"
 # plugin.json: the archive plugin (description and licence from the source manifest) plus the
 # mod's "binary" option, with no pinned version (the commit SHA is then the version, so a rebuilt
 # branch reaches users, and the marketplace entry does not pin one either). hooks.json: the archive

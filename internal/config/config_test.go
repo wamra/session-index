@@ -222,7 +222,7 @@ func TestLocalDefaultsStayUnlimitedAndInitHasExamples(t *testing.T) {
 func TestPathsDefaultsFollowClaudeDir(t *testing.T) {
 	p := Config{}.ResolvePaths("/h", env(nil))
 	want := Paths{
-		DB:        filepath.FromSlash("/h/.claude/cache/session-archive/archive.sqlite"),
+		DB:        filepath.FromSlash("/h/.index/archive.db"),
 		ClaudeDir: filepath.FromSlash("/h/.claude"),
 		Root:      filepath.FromSlash("/h/.claude/projects"),
 		KeyDir:    filepath.FromSlash("/h/.config/session-index/keys"),
@@ -230,9 +230,9 @@ func TestPathsDefaultsFollowClaudeDir(t *testing.T) {
 	if !reflect.DeepEqual(p, want) {
 		t.Fatalf("%+v", p)
 	}
-	c := Config{Paths: Paths{ClaudeDir: "/p/workstation"}}
+	c := Config{Paths: Paths{ClaudeDir: "/p/desktop"}}
 	q := c.ResolvePaths("/h", env(nil))
-	if q.DB != filepath.FromSlash("/p/workstation/cache/session-archive/archive.sqlite") || q.Root != filepath.FromSlash("/p/workstation/projects") {
+	if q.DB != filepath.FromSlash("/h/.index/archive.db") || q.Root != filepath.FromSlash("/p/desktop/projects") {
 		t.Fatalf("%+v", q)
 	}
 }

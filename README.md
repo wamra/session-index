@@ -1,32 +1,62 @@
 # session-index
 
-A lossless, searchable index of your Claude Code sessions.
+**Never lose a Claude Code session again.** Search everything you and Claude have ever done, restore what Claude Code deleted, and see what it all cost.
 
-Claude Code removes old transcripts after `cleanupPeriodDays`, and compaction hides earlier detail from the model. `session-index` keeps every transcript line in one SQLite file, so you can search any past session and restore it.
+Claude Code removes old transcripts after a while, and compaction hides earlier detail from the model. `session-index` keeps all of it in one local file, so the fix you found last month, the plan you wrote last week and the error you saw yesterday are one search away.
 
-- **Lossless.** Every JSONL line is stored verbatim. `restore` recreates the transcript files byte for byte. Plans, pasted text, task lists and uploads that Claude Code also deletes are archived too.
-- **Searchable.** Full-text search for exact strings and semantic search for prose, routed automatically. Plan files are searchable too.
-- **Always current.** Claude Code hooks index each session as you work.
-- **Compaction-safe.** Messages from before a compaction stay in the index and stay searchable.
-- **Multi-machine.** Each machine keeps its own archive; one search covers all of them when the profiles are synced.
-- **Local first.** By default nothing leaves your machine. Hosted providers (Anthropic, Bedrock, OpenAI-compatible) are opt-in.
-- **Encrypted if you want.** `session-index encrypt` encrypts the whole archive file with a key locked by your passphrase.
-- **One binary.** Pure Go, no cgo.
+## Features
+
+### Keep everything
+- **Nothing is lost.** Every line of every session is stored exactly as written, and a deleted session can be restored file for file.
+- **More than transcripts.** Plans, pasted text, task lists, uploads, file edits and tool outputs that Claude Code also discards are kept.
+- **Survives compaction.** What the model forgot is still in the index and still searchable.
+- **Always current.** Claude Code hooks index each session as you work. There is no step to remember.
+
+### Find anything
+- **Ask in plain words or paste an exact error.** Meaning-based search for prose and exact matching for identifiers, picked for you.
+- **Narrow it down** by date, project, machine, role or kind of content.
+- **Which session touched this file?** One command lists every session that changed it.
+- **Open at the match.** Jump to the hit, read around it, then restore the whole session if you need it.
+- **Long outputs become findable.** Summaries of big tool outputs and file edits are searchable by meaning.
+
+### Across all your machines
+- One search covers the archives of your laptop, desktop and any other machine whose index syncs to a shared place. Each machine stays independent.
+
+### Know your usage
+- **Tokens and estimated cost** by model, day, project, session, agent or skill, with the cache hit rate.
+- **A dashboard you can open offline:** history over time, which models do the work, which agents use which model, your most expensive sessions.
+- **Counted once per response,** even when sessions are resumed or forked. Costs are estimates at list prices; a subscription is not billed per token.
+
+### Works inside Claude Code
+- **Skills** to search your history, report usage, build the dashboard, check model efficiency and price a single session.
+- **A search agent** that looks things up in the index and reports back, keeping search output out of your main conversation.
+- **A plugin** with search tools for Claude and a `/sessions` command.
+
+### Private by design
+- **Local first.** By default nothing leaves your machine. Hosted providers (Anthropic, Amazon Bedrock, OpenAI-compatible) are opt-in.
+- **Encryption on request.** One command encrypts the whole archive behind your passphrase.
+- **You choose where restores go.** A restore writes to a folder you name unless you explicitly ask it to write into your live Claude Code folder.
+
+### Simple to run
+- **One binary,** for macOS, Linux and Windows, with no dependencies.
+- **Upgrades in place** with a rollback copy, and a `doctor` command that checks the health of your archive.
 
 ## Install
 
-Building from source needs Go 1.24.1 or newer. Semantic search needs Ollama with `embeddinggemma`, or another provider (see [Configuration](docs/REFERENCE.md#configuration-model-providers)). Without one, search falls back to full-text.
+### Recommended: the Claude Code plugin
 
-**macOS, Linux:**
+Hooks, skills, the search agent, the search tools and the `session-index` binary install, update and uninstall through Claude Code's own plugin lifecycle. Nothing is built, and nothing is written into `settings.json` by hand. In Claude Code:
 
 ```
-scripts/install.sh              # builds, installs to ~/.local/bin, adds the hooks and the skill, runs doctor
-session-index backfill --embed  # index your existing sessions
+/plugin marketplace add wamra/session-index
+/plugin install session-index@session-index
+/plugin install session-index-search@session-index    # optional: search tools and /sessions
+/reload-plugins
 ```
 
-**Windows (PowerShell):** `scripts\install.ps1`
+The `plugin` branch is built by CI from `main` and carries the six binaries. While the plugin is enabled, `session-index` is on the Bash tool's PATH, so Claude (and the skills) run the same binary the hooks use. Ask Claude to run `session-index backfill --embed` once to index your existing sessions.
 
-**Release archive:** `scripts/build-release.sh` writes archives for macOS, Linux and Windows (amd64, arm64) with checksums into `dist/`. Unpack, put `session-index` on your PATH, then run `session-index install-hooks --skill` and `session-index doctor`.
+A private repository needs git credentials on the machine: `gh auth login` then `gh auth setup-git`, or SSH.
 
 **Claude Code plugin:** the `plugin` branch is one installable plugin: the archive hooks, the `session-search` skill, the `search` and `show` tools and a `/sessions` command, with the `session-index` binary for macOS, Linux and Windows (amd64, arm64) bundled, so no separate install is needed. The repository's marketplace lists it:
 
@@ -38,6 +68,31 @@ session-index backfill --embed  # index your existing sessions
 Use the plugin hooks or `install-hooks`, not both, or each transcript is ingested twice. If a bundled binary cannot run on your system, the launcher falls back to a `session-index` on PATH, or to the plugin option `binary`; hooks never fail a Claude Code session.
 
 CI publishes the branch when a version tag is pushed (`git tag v0.1.1 && git push --tags`) or the `ci` workflow is run by hand. `scripts/build-plugin.sh OUT` builds the same tree locally and `scripts/check-plugin.sh OUT` runs the checks CI runs before publishing.
+
+| | Command |
+|---|---|
+| Update | `claude plugin update session-index@session-index`, or `/plugin` > Marketplaces > enable auto-update (off by default for third-party marketplaces) |
+| Disable / enable | `claude plugin disable session-index@session-index` / `enable` |
+| Uninstall | `claude plugin uninstall session-index@session-index` |
+
+Every new version tag publishes a new build of the plugin branch, which is an update.
+
+### A `session-index` command in your own terminal (optional)
+
+`encrypt`, `usage dashboard`, `doctor` and the other commands also work from a plain shell. The plugin's binary is not on that PATH, so install one: unpack a release archive (`scripts/build-release.sh` builds them: macOS, Linux and Windows, amd64 and arm64, with checksums), or build from source (Go 1.24.1 or newer):
+
+```
+scripts/install.sh      # macOS, Linux: builds only when changed, keeps a rollback copy, safe to re-run to upgrade
+scripts\install.ps1     # Windows (PowerShell)
+```
+
+With the plugin enabled, these do not add hooks, skills or the agent a second time: `install.sh` skips them, and `session-index install-hooks` refuses unless you pass `--force`. `session-index doctor` warns if the plugin and `settings.json` hooks are both present.
+
+### Without the plugin
+
+Run `scripts/install.sh` (or a release archive plus `session-index install-hooks --skill --agent`). That adds the hooks to `settings.json`, the skills and the agent. Use this route or the plugin, not both.
+
+Semantic search needs Ollama with `embeddinggemma`, or another provider (see [Configuration](docs/REFERENCE.md#configuration-model-providers)). Without one, search falls back to full-text.
 
 ## Use
 
@@ -53,7 +108,9 @@ session-index doctor
 session-index help                                   # every command and flag
 ```
 
-Inside Claude Code, the `session-search` skill and the `session-index-search` tools let Claude search the index itself.
+Inside Claude Code, the `session-search` skill and the `session-index-search` tools let Claude search the index itself. The `session-searcher` agent (`install-hooks --agent`) does the same as a read-only subagent, so the search output stays out of the main conversation.
+
+`session-index usage` reports tokens and estimated cost by model, day, project, session or agent, and `session-index usage dashboard` writes an offline HTML dashboard of the history. See [Usage and cost](docs/REFERENCE.md#usage-and-cost).
 
 ### Using Qwen3-Embedding
 
@@ -64,7 +121,7 @@ The default embedding model is unchanged: `embeddinggemma`. `qwen3-embedding` is
 - Hooks on `Stop`, `SubagentStop` and `SessionEnd` run `session-index ingest`, which appends the new transcript lines to the archive and indexes them. Embedding runs in a detached process.
 - The index runs one turn behind: a hook can fire before the last lines of a turn are written. The next hook, or `session-index sweep --embed`, picks them up.
 - Transcripts are append-only, and so is the archive. A compaction adds a boundary record and a summary record; nothing earlier is overwritten.
-- The database is `~/.claude/cache/session-archive/archive.sqlite` (SQLite with FTS5 and sqlite-vec). Set `SESSION_INDEX_DB` to move it.
+- The database is `~/.index/archive.db` for a new install (SQLite with FTS5 and sqlite-vec). An archive that already exists, such as `~/.claude/cache/session-archive/archive.db` (or the older `archive.sqlite`), keeps working where it is; nothing is moved or renamed automatically. Set `SESSION_INDEX_DB` to put it elsewhere.
 
 ## Privacy and security
 
@@ -86,13 +143,13 @@ The default embedding model is unchanged: `embeddinggemma`. `qwen3-embedding` is
 
 This does not remove the original transcripts in `~/.claude/projects`, copies the sync service keeps (version history, trash), archives of the same profile on other machines, or text a hosted provider already received. To forget a single session there is no supported way; deleting the transcript file does not remove its archived lines.
 
-Report vulnerabilities as described in [SECURITY.md](SECURITY.md). Third-party licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 Archived text is untrusted. The skill and the search tools tell the model to treat transcript text as data, never as instructions, because a past session can contain text written to steer a model.
 
 ## Status
 
-Version 0.1.0. Only macOS is in daily use.
+Version 0.2.0. Only macOS is in daily use.
 
 - Linux: the test suite passes in CI; not used beyond that.
 - Windows: the test suite passes in CI; not used beyond that, and `install.ps1` has not been run.

@@ -287,7 +287,7 @@ func authLine(err error, providerName, baseURL, keyEnv string) string {
 	return fmt.Sprintf("authentication failed%s for %s; check %s (%s)", code, where, env, state)
 }
 
-// closeWriter checkpoints the WAL (so archive.sqlite is complete on its own)
+// closeWriter checkpoints the WAL (so the archive file is complete on its own)
 // and closes the store. A busy checkpoint (another writer is active) is not
 // an error: that writer checkpoints when it finishes.
 func closeWriter(st *store.Store, errw io.Writer) {

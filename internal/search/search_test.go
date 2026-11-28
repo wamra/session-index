@@ -391,3 +391,26 @@ func TestToolOnlyRecordSurfaces(t *testing.T) {
 		t.Fatalf("no-tool-fts: %+v", hits)
 	}
 }
+
+func TestPerSessionAndOldest(t *testing.T) {
+	st := newStore(t)
+	seedSession(t, st, "s1", "p", "t1", "")
+	seedSession(t, st, "s2", "p", "t2", "")
+	seedChunk(t, st, 1, "s1", "p", "text", "user", t0.Add(3*time.Hour), "zebra_token best match zebra_token", nil)
+	seedChunk(t, st, 2, "s1", "p", "text", "user", t0.Add(1*time.Hour), "first sight of zebra_token", nil)
+	seedChunk(t, st, 3, "s2", "p", "text", "user", t0.Add(2*time.Hour), "zebra_token in another session", nil)
+	emb := deadOllama(t)
+	ctx := context.Background()
+	hits, _, err := Run(ctx, st, emb, "zebra_token", Opts{Mode: "fts", K: 10})
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("default: one hit per session, got %d err=%v", len(hits), err)
+	}
+	hits, _, err = Run(ctx, st, emb, "zebra_token", Opts{Mode: "fts", K: 10, PerSession: 5})
+	if err != nil || len(hits) != 3 {
+		t.Fatalf("per-session 5: want 3 hits, got %d err=%v", len(hits), err)
+	}
+	hits, _, err = Run(ctx, st, emb, "zebra_token", Opts{Mode: "fts", K: 2, PerSession: 5, Oldest: true})
+	if err != nil || len(hits) != 2 || hits[0].ChunkID != 2 || hits[1].ChunkID != 3 {
+		t.Fatalf("oldest: want chunks 2,3 got %+v err=%v", hits, err)
+	}
+}

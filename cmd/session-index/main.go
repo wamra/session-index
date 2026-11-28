@@ -14,7 +14,8 @@ import (
 // version is set at release time with -ldflags "-X main.version=...".
 var version = ""
 
-func cmdVersion(_ []string, out, _ io.Writer) int {
+// versionString is the build version of this binary.
+func versionString() string {
 	v := version
 	if v == "" {
 		v = "dev"
@@ -22,7 +23,11 @@ func cmdVersion(_ []string, out, _ io.Writer) int {
 			v = bi.Main.Version
 		}
 	}
-	fmt.Fprintln(out, "session-index", v)
+	return v
+}
+
+func cmdVersion(_ []string, out, _ io.Writer) int {
+	fmt.Fprintln(out, "session-index", versionString())
 	return 0
 }
 
@@ -42,14 +47,15 @@ func init() {
 		"ingest":          {cmdIngest, "ingest (--transcript PATH | --stdin-hook) [--profile NAME] [--embed]"},
 		"sweep":           {cmdSweep, "sweep [--root DIR --profile NAME | --all-profiles] [--embed]"},
 		"embed":           {cmdEmbed, "embed [--batch 128] [--max N] [--summarize-budget 45s]"},
-		"search":          {cmdSearch, "search [--] QUERY [--mode auto|vector|fts|hybrid] [--k 10] [--since 7d|24h|YYYY-MM-DD] [--project SUBSTR] [--role user|assistant] [--kind main|subagent|workflow|plan] [--profile NAME] [--db PATH]... [--json]"},
-		"show":            {cmdShow, "show [--] SESSION_ID [--around UUID] [--n 20] [--changes]"},
+		"search":          {cmdSearch, "search [--] QUERY [--mode auto|vector|fts|hybrid] [--k 10] [--since 7d|24h|YYYY-MM-DD] [--project SUBSTR] [--role user|assistant] [--kind main|subagent|workflow|plan] [--profile NAME] [--per-session N] [--oldest] [--db PATH]... [--json]"},
+		"show":            {cmdShow, "show [--] SESSION_ID [--around UUID] [--n 20] [--changes] [--find TEXT]"},
 		"files":           {cmdFiles, "files SUBSTRING [--profile NAME] [--limit 200] [--json]"},
 		"summarize":       {cmdSummarize, "summarize [--max N] [--budget 60s] [--model NAME] [--parallel P] [--kind tool,change,asset] [--retry-failed [REASON]]"},
 		"restore":         {cmdRestore, "restore SESSION_ID|plans:PROFILE[/FILE]|paste-cache:PROFILE|tasks:PROFILE|uploads:PROFILE (--to DIR | --in-place) [--with-file-history] [--with-profile-dirs]"},
 		"stats":           {cmdStats, "stats"},
+		"usage":           {cmdUsage, "usage [--by model|day|week|month|session|project|agent|kind|skill|effort|family|profile|part[,...]] [--since 7d] [--until DATE] [--project S] [--model S] [--session ID] [--agent TYPE] [--kind K] [--profile NAME] [--limit 30] [--json] | usage backfill [--full] | usage dashboard [--out FILE] [filters]"},
 		"doctor":          {cmdDoctor, "doctor [--full]"},
-		"install-hooks":   {cmdInstallHooks, "install-hooks [--settings PATH] [--interval-min 10] [--dry-run] [--skill] [--skill-all-profiles]"},
+		"install-hooks":   {cmdInstallHooks, "install-hooks [--settings PATH] [--dry-run] [--skill] [--skill-all-profiles] [--agent] [--launchd [--interval-min 10]] [--force]"},
 		"repair":          {cmdRepair, "repair"},
 		"vacuum":          {cmdVacuum, "vacuum"},
 		"rebuild-derived": {cmdRebuildDerived, "rebuild-derived"},

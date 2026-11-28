@@ -46,7 +46,13 @@ func SetTuning(k, rrf int, embedWait time.Duration, terms int) {
 
 // Opts are the search options. Mode is auto|vector|fts|hybrid (empty = auto).
 type Opts struct {
-	NoToolFTS           bool // skip the tool_fts leg (eval/diagnostics)
+	NoToolFTS bool // skip the tool_fts leg (eval/diagnostics)
+	// PerSession is the number of hits kept per session (<= 0 means 1, the
+	// best chunk). Raise it to see every place a token occurs in a session.
+	PerSession int
+	// Oldest returns the matching hits oldest first (by timestamp) instead of
+	// best first: the way to find where a token first appeared.
+	Oldest              bool
 	Mode                string
 	K                   int
 	Since               time.Time
@@ -77,6 +83,7 @@ type Hit struct {
 	ChunkID                   int64
 	TS                        string
 	Role, Kind                string
+	UUID                      string // uuid of the record the hit text comes from
 }
 
 // filter holds the optional metadata predicates.
@@ -274,7 +281,7 @@ func Run(ctx context.Context, st *store.Store, emb provider.Embedder, q string, 
 	if k <= 0 {
 		k = defaultK
 	}
-	n := 5 * k
+	n := 5 * k * max(o.PerSession, 1)
 	if n < 100 {
 		n = 100
 	}
@@ -708,8 +715,8 @@ func fuse(a, b []cand, k int) []cand {
 }
 
 // group fetches chunk/session details for ranked candidates (per source) in
-// second statements, drops hits outside o.Profile, keeps the best chunk per
-// session id across all sources and returns at most k hits.
+// second statements, drops hits outside o.Profile, keeps the best o.PerSession chunks
+// per session id across all sources and returns at most k hits.
 func group(ctx context.Context, srcs []*source, o Opts, ranked []cand, k int) ([]Hit, error) {
 	if len(ranked) == 0 {
 		return nil, nil
@@ -737,24 +744,38 @@ func group(ctx context.Context, srcs []*source, o Opts, ranked []cand, k int) ([
 			byKey[ckey{i, id}] = h
 		}
 	}
-	seen := map[string]bool{}
+	per := max(o.PerSession, 1)
+	seen := map[string]int{}
 	var out []Hit
 	for _, c := range ranked { // ranked is best-first
 		h, ok := byKey[ckey{c.src, c.id}]
-		if !ok || seen[h.SessionID] {
+		if !ok || seen[h.SessionID] >= per {
 			continue
 		}
 		if o.Profile != "" && h.Profile != o.Profile {
 			continue
 		}
-		seen[h.SessionID] = true
+		seen[h.SessionID]++
 		h.Score = c.score
 		if c.id < 0 {
 			h.Chunk = c.snip
 		}
 		out = append(out, h)
-		if len(out) == k {
+		if len(out) == k && !o.Oldest {
 			break
+		}
+	}
+	if o.Oldest {
+		// Records without a timestamp (raw API request blobs) go last.
+		sort.SliceStable(out, func(i, j int) bool {
+			a, b := out[i].TS, out[j].TS
+			if a == "" || b == "" {
+				return a != "" && b == ""
+			}
+			return a < b
+		})
+		if len(out) > k {
+			out = out[:k]
 		}
 	}
 	return out, nil
@@ -785,15 +806,15 @@ func details(ctx context.Context, src *source, ranked []cand) (map[int64]Hit, er
 			args = append(args, c.id)
 		}
 		rows, err := db.QueryContext(ctx, `SELECT c.id, c.session_id, COALESCE(s.project,''), `+src.profileExpr()+`, COALESCE(NULLIF(s.custom_title,''), s.title, ''),
-			c.text, COALESCE(c.ts,''), COALESCE(c.role,''), COALESCE(c.kind,'')
-			FROM chunks c LEFT JOIN sessions s ON s.session_id = c.session_id WHERE c.id IN (`+ph+`)`, args...)
+			c.text, COALESCE(c.ts,''), COALESCE(c.role,''), COALESCE(c.kind,''), COALESCE(r.uuid,'')
+			FROM chunks c LEFT JOIN sessions s ON s.session_id = c.session_id LEFT JOIN records r ON r.id = c.record_id WHERE c.id IN (`+ph+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var h Hit
 			var sid sql.NullString
-			if err := rows.Scan(&h.ChunkID, &sid, &h.Project, &h.Profile, &h.Title, &h.Chunk, &h.TS, &h.Role, &h.Kind); err != nil {
+			if err := rows.Scan(&h.ChunkID, &sid, &h.Project, &h.Profile, &h.Title, &h.Chunk, &h.TS, &h.Role, &h.Kind, &h.UUID); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -822,7 +843,7 @@ func recordHits(ctx context.Context, src *source, recIDs []int64, byID map[int64
 			args[j] = r
 		}
 		rows, err := db.QueryContext(ctx, `SELECT r.id, COALESCE(r.session_id,''), COALESCE(s.project,''), `+src.profileExpr()+`, COALESCE(NULLIF(s.custom_title,''), s.title, ''),
-			COALESCE(r.ts,''), COALESCE(m.role, r.type, ''), COALESCE(f.kind,'')
+			COALESCE(r.ts,''), COALESCE(m.role, r.type, ''), COALESCE(f.kind,''), COALESCE(r.uuid,'')
 			FROM records r LEFT JOIN sessions s ON s.session_id = r.session_id
 			LEFT JOIN messages m ON m.record_id = r.id LEFT JOIN files f ON f.id = r.file_id
 			WHERE r.id IN (`+ph+`)`, args...)
@@ -832,7 +853,7 @@ func recordHits(ctx context.Context, src *source, recIDs []int64, byID map[int64
 		for rows.Next() {
 			var h Hit
 			var rid int64
-			if err := rows.Scan(&rid, &h.SessionID, &h.Project, &h.Profile, &h.Title, &h.TS, &h.Role, &h.Kind); err != nil {
+			if err := rows.Scan(&rid, &h.SessionID, &h.Project, &h.Profile, &h.Title, &h.TS, &h.Role, &h.Kind, &h.UUID); err != nil {
 				rows.Close()
 				return err
 			}
