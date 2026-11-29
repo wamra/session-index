@@ -276,7 +276,7 @@ func cmdDoctor(args []string, out, errw io.Writer) int {
 	}
 	doctorEncryption(st.Path(), out)
 	if cloudStorage(st.Path()) {
-		fmt.Fprintf(out, "WARNING: database appears to be under a cloud-synced folder: sync churn and conflict risk on a live WAL database; relocate with SESSION_INDEX_DB and keep snapshots (see docs/REFERENCE.md, Database location)\n")
+		fmt.Fprintf(out, "WARNING: database appears to be under a cloud-synced folder: sync churn and conflict risk on a live WAL database; relocate with SESSION_INDEX_DB and keep snapshots\n")
 	}
 	qc, err := quickCheck(ctx, db)
 	if err != nil {

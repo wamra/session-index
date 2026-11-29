@@ -79,7 +79,7 @@ type Store struct {
 // every platform.
 //
 // Windows used a rollback journal while the pinned SQLite driver had three
-// WAL defects there (docs/REFERENCE.md, Design note). go.mod
+// WAL defects there. go.mod
 // now replaces the driver with a fork of the same version that fixes them.
 var JournalMode = journalMode(runtime.GOOS)
 

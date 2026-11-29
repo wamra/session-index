@@ -65,7 +65,7 @@ func cmdSummarize(args []string, out, errw io.Writer) int {
 	return runSummarize(st, summarize.Opts{Max: *maxN, Parallel: *parallel, Kinds: ks}, *model, *budget, true, out, errw)
 }
 
-// defaultSummarizeParallel is the measured best concurrency (see docs/REFERENCE.md).
+// defaultSummarizeParallel is the measured best concurrency.
 const defaultSummarizeParallel = 1
 
 // runSummarize takes summarize.lock, runs the queue and reports. With strict

@@ -1,5 +1,5 @@
 // Package bench holds the SQLite driver micro-benchmark used for the
-// driver decision recorded in docs/REFERENCE.md.
+// driver decision.
 package bench
 
 import (
