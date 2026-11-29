@@ -3,7 +3,9 @@ archive.db*
 *.db
 *.sqlite*
 /session-index
-/bin/
+/bin/*
+!/bin/session-index
+/.claude-plugin/types/
 *.f32
 /dist/
 CLAUDE.local.md

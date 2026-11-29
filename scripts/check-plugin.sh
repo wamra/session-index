@@ -16,19 +16,33 @@ for f in LICENSE README.md skills/session-search/SKILL.md; do
   [ -s "$OUT/$f" ] || fail "missing or empty $f"
 done
 [ "$(du -sk "$OUT" | cut -f1)" -lt 120000 ] || fail "tree is larger than 120 MB"
+[ ! -e "$OUT/.claude-plugin/marketplace.json" ] || fail "the plugin tree must not carry a marketplace.json (the wammy-plugins marketplace lists it)"
 node - "$OUT" <<'JS' || fail "manifest check failed"
-const fs = require('fs'), out = process.argv[2]
-const plugin = JSON.parse(fs.readFileSync(`${out}/.claude-plugin/plugin.json`, 'utf8'))
+const fs = require('fs'), path = require('path'), out = process.argv[2]
+const read = (p) => JSON.parse(fs.readFileSync(`${out}/${p}`, 'utf8'))
+const plugin = read('.claude-plugin/plugin.json')
 if ('version' in plugin) throw new Error('plugin.json pins a version')
 if (/on PATH/i.test(plugin.description || '') || !/bundled/i.test(plugin.description || '')) throw new Error('plugin.json description must say the binaries are bundled and must not ask for one on PATH')
 if (!plugin.userConfig || !plugin.userConfig.binary) throw new Error('plugin.json has no binary option')
-const hooks = JSON.parse(fs.readFileSync(`${out}/hooks/hooks.json`, 'utf8'))
-const mod = fs.readFileSync(`${out}/hooks/${hooks.modules[0]}`, 'utf8')
-if (!mod.includes(`mcp__${plugin.name}__search`) || !mod.includes(`mcp__${plugin.name}__show`)) throw new Error(`register.ts does not match tools named mcp__${plugin.name}__*`)
-if (mod.includes('mcp__session-index-search__')) throw new Error('register.ts still uses the old tool prefix')
-if (!Array.isArray(hooks.modules) || !fs.existsSync(`${out}/hooks/${hooks.modules[0]}`)) throw new Error('hooks.json modules do not resolve')
-const cmds = Object.values(hooks.hooks).flat().flatMap((g) => g.hooks.map((h) => h.command))
-if (cmds.length === 0 || !cmds.every((c) => c.includes('${CLAUDE_PLUGIN_ROOT}/bin/session-index') && c.endsWith('|| true'))) throw new Error('hook commands do not use the bundled launcher')
+const hooks = read('hooks/hooks.json')
+if (!hooks.hooks || typeof hooks.hooks !== 'object' || Array.isArray(hooks.hooks)) throw new Error('hooks.json has no top-level "hooks" object')
+if (!Array.isArray(hooks.modules) || hooks.modules.length !== 1 || !fs.existsSync(path.join(out, 'hooks', hooks.modules[0]))) throw new Error('hooks.json "modules" must list one module that exists next to it')
+const cmds = []
+for (const [ev, groups] of Object.entries(hooks.hooks)) for (const g of groups) for (const h of g.hooks) {
+  if (h.type !== 'command') throw new Error(`${ev}: only command hooks are expected`)
+  cmds.push(h.command)
+}
+if (cmds.length === 0 || !cmds.every((c) => c.includes('"${CLAUDE_PLUGIN_ROOT}/bin/session-index"') && c.endsWith('|| true'))) throw new Error('hook commands must call the quoted bundled launcher and end with || true')
+const mod = fs.readFileSync(path.join(out, 'hooks', hooks.modules[0]), 'utf8')
+const prefix = `mcp__${plugin.name}__`
+const modTools = new Set([...mod.matchAll(/mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_]+/g)].map((m) => m[0]))
+if (modTools.size === 0 || [...modTools].some((t) => !t.startsWith(prefix))) throw new Error(`the mod must name its tools ${prefix}<tool>; found ${[...modTools].join(', ')}`)
+const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])
+for (const f of [...walk(`${out}/skills`), ...walk(`${out}/agents`)].filter((f) => f.endsWith('.md'))) {
+  for (const m of fs.readFileSync(f, 'utf8').matchAll(/mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_]+/g)) {
+    if (!modTools.has(m[0])) throw new Error(`${path.relative(out, f)} names tool ${m[0]}, which the mod does not register`)
+  }
+}
 JS
 # With no bundled binary and nothing on PATH the launcher must exit 127 with a message, not loop or hang.
 iso="$(mktemp -d)"; cp "$OUT/bin/session-index" "$iso/"; code=0

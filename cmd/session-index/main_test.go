@@ -281,39 +281,13 @@ func TestCLIHookModePanicExitsZero(t *testing.T) {
 	}
 }
 
-func TestCLIInstallHooksLaunchdOptIn(t *testing.T) {
-	home := t.TempDir()
-	setHome(t, home)
-	settings := filepath.Join(home, ".claude", "settings.json")
-	os.MkdirAll(filepath.Dir(settings), 0o755)
-	os.WriteFile(settings, []byte("{}\n"), 0o644)
-	plist := plistPathDefault()
-	code, out, e := runCLI(t, "install-hooks", "--settings", settings)
-	if code != 0 || strings.Contains(out, "launchctl") {
-		t.Fatalf("default: %d %s %s", code, out, e)
-	}
-	if _, err := os.Stat(plist); err == nil {
-		t.Fatal("plist written without --launchd")
-	}
-	code, out, e = runCLI(t, "install-hooks", "--settings", settings, "--launchd")
-	if code != 0 || !strings.Contains(out, "launchctl bootstrap") {
-		t.Fatalf("--launchd: %d %s %s", code, out, e)
-	}
-	if _, err := os.Stat(plist); err != nil {
-		t.Fatalf("plist missing with --launchd: %v", err)
-	}
-}
-
-func TestCLIDoctorPlistOptionalAndQuickCheck(t *testing.T) {
+func TestCLIDoctorQuickCheckWithPluginEnabled(t *testing.T) {
 	seedRoot(t)
 	home := t.TempDir()
 	setHome(t, home)
 	settings := filepath.Join(home, ".claude", "settings.json")
 	os.MkdirAll(filepath.Dir(settings), 0o755)
-	os.WriteFile(settings, []byte("{}\n"), 0o644)
-	if code, _, e := runCLI(t, "install-hooks", "--settings", settings); code != 0 {
-		t.Fatalf("%d %s", code, e)
-	}
+	os.WriteFile(settings, []byte(`{"enabledPlugins":{"session-index@wammy-plugins":true}}`+"\n"), 0o644)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"models":[{"name":"embeddinggemma:latest","model":"embeddinggemma:latest"}]}`)
 	}))
@@ -323,7 +297,7 @@ func TestCLIDoctorPlistOptionalAndQuickCheck(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("doctor %d\n%s\n%s", code, out, e)
 	}
-	if !strings.Contains(out, "quick_check: ok") || !strings.Contains(out, "launchd: not installed (optional") || strings.Contains(out, "WARNING") {
+	if !strings.Contains(out, "quick_check: ok") || !strings.Contains(out, "hooks: provided by the plugin session-index@wammy-plugins") || !strings.Contains(out, "last ingest:") || strings.Contains(out, "WARNING") {
 		t.Fatalf("out=%s", out)
 	}
 }

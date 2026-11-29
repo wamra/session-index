@@ -17,7 +17,6 @@ import (
 	"github.com/wamra/session-index/internal/config"
 	"github.com/wamra/session-index/internal/hooks"
 	"github.com/wamra/session-index/internal/jsonl"
-	"github.com/wamra/session-index/internal/launchd"
 	"github.com/wamra/session-index/internal/paths"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/store"
@@ -163,9 +162,6 @@ func cmdStats(args []string, out, errw io.Writer) int {
 }
 
 func settingsPathDefault() string { return filepath.Join(claudeDir(), "settings.json") }
-func plistPathDefault() string {
-	return filepath.Join(homeDir(), "Library", "LaunchAgents", launchd.Label+".plist")
-}
 
 // doctorProviders reports the embed and summarize providers: configuration,
 // dimensions, fingerprint and health. A bad config file is a FAILED line, not
@@ -333,29 +329,13 @@ func cmdDoctor(args []string, out, errw io.Writer) int {
 	}
 
 	sp := settingsPathDefault()
-	plugin := hooks.PluginEnabled(pluginSettingsFiles(sp)...)
-	switch {
-	case plugin && hooks.HasHook(sp):
+	if !doctorLegacy(sp, out) {
 		ok = false
-		fmt.Fprintf(out, "WARNING: hooks: the session-index plugin is enabled AND %s has the ingest hooks, so every event runs twice; remove the entries from settings.json (the plugin owns the lifecycle)\n", sp)
-	case plugin:
-		fmt.Fprintln(out, "hooks: provided by the session-index plugin")
-	case hooks.HasHook(sp):
-		fmt.Fprintf(out, "hooks: present in %s\n", sp)
-	default:
-		ok = false
-		fmt.Fprintf(out, "hooks: NOT installed in %s (install the plugin, or run session-index install-hooks)\n", sp)
 	}
-	if plugin {
+	if hooks.PluginEnabled(pluginSettingsFiles(sp)...) {
 		doctorPluginBinary(sp, out)
 	}
 	doctorLastIngest(ctx, db, out)
-	pp := plistPathDefault()
-	if _, err := os.Stat(pp); err == nil {
-		fmt.Fprintf(out, "launchd: plist present at %s (optional)\n", pp)
-	} else {
-		fmt.Fprintf(out, "launchd: not installed (optional; catch-up is manual: session-index sweep --embed)\n")
-	}
 	if !ok {
 		return 1
 	}

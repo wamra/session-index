@@ -188,68 +188,6 @@ func TestCLISearchDiscoversPeersAndFiltersProfile(t *testing.T) {
 	}
 }
 
-func TestCLIInstallSkill(t *testing.T) {
-	profiles := fakeProfiles(t)
-	settings := filepath.Join(os.Getenv("HOME"), ".claude", "settings.json")
-	os.WriteFile(settings, []byte("{}\n"), 0o644)
-	code, out, e := runCLI(t, "install-hooks", "--settings", settings, "--skill")
-	if code != 0 {
-		t.Fatalf("%d %s %s", code, out, e)
-	}
-	own := filepath.Join(profiles, "desktop", "skills", "session-search", "SKILL.md")
-	b, err := os.ReadFile(own)
-	if err != nil || !strings.Contains(string(b), "name: session-search") {
-		t.Fatalf("own skill: %v", err)
-	}
-	for _, n := range []string{"usage-report", "usage-dashboard", "model-efficiency", "session-cost"} {
-		if b, err := os.ReadFile(filepath.Join(profiles, "desktop", "skills", n, "SKILL.md")); err != nil || !strings.Contains(string(b), "name: "+n) {
-			t.Fatalf("skill %s: %v", n, err)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(profiles, "laptop", "skills")); err == nil {
-		t.Fatal("--skill wrote to a peer profile")
-	}
-	code, out, e = runCLI(t, "install-hooks", "--settings", settings, "--skill-all-profiles")
-	if code != 0 {
-		t.Fatalf("%d %s %s", code, out, e)
-	}
-	for _, n := range []string{"desktop", "laptop", "default"} {
-		if _, err := os.Stat(filepath.Join(profiles, n, "skills", "session-search", "SKILL.md")); err != nil {
-			t.Fatalf("%s: %v", n, err)
-		}
-	}
-}
-
-func TestCLIInstallAgent(t *testing.T) {
-	profiles := fakeProfiles(t)
-	settings := filepath.Join(os.Getenv("HOME"), ".claude", "settings.json")
-	os.WriteFile(settings, []byte("{}\n"), 0o644)
-	code, out, e := runCLI(t, "install-hooks", "--settings", settings, "--agent")
-	if code != 0 {
-		t.Fatalf("%d %s %s", code, out, e)
-	}
-	b, err := os.ReadFile(filepath.Join(profiles, "desktop", "agents", "session-searcher.md"))
-	if err != nil || !strings.Contains(string(b), "name: session-searcher") {
-		t.Fatalf("agent: %v", err)
-	}
-	// a second install leaves unchanged files alone
-	af := filepath.Join(profiles, "desktop", "agents", "session-searcher.md")
-	old := time.Unix(1_600_000_000, 0)
-	os.Chtimes(af, old, old)
-	if code, out, e := runCLI(t, "install-hooks", "--settings", settings, "--agent"); code != 0 {
-		t.Fatalf("%d %s %s", code, out, e)
-	}
-	if fi, err := os.Stat(af); err != nil || !fi.ModTime().Equal(old) {
-		t.Fatalf("second install rewrote the agent file: %v %v", err, fi)
-	}
-	if _, err := os.Stat(filepath.Join(profiles, "laptop", "agents")); err == nil {
-		t.Fatal("--agent wrote to a peer profile")
-	}
-	if _, err := os.Stat(filepath.Join(profiles, "desktop", "skills")); err == nil {
-		t.Fatal("--agent installed skills")
-	}
-}
-
 // The own profile is already archived under its ~/.claude/projects spelling;
 // --all-profiles must reuse that path, not add a second copy via the resolved path.
 func TestCLISweepAllProfilesDoesNotDuplicateOwnProfile(t *testing.T) {
@@ -371,34 +309,9 @@ func TestCLIVacuumShrinksArchive(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
-	os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte("{}\n"), 0o644)
-	if c, o, e := runCLI(t, "install-hooks", "--settings", filepath.Join(home, ".claude", "settings.json")); c != 0 {
-		t.Fatalf("%d %s %s", c, o, e)
-	}
+	os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(`{"enabledPlugins":{"session-index@wammy-plugins":true}}`+"\n"), 0o644)
 	code, out, e = runCLI(t, "doctor", "--full")
 	if code != 0 || !strings.Contains(out, "integrity_check: ok") {
 		t.Fatalf("doctor after vacuum %d\n%s\n%s", code, out, e)
-	}
-}
-
-func TestCLIInstallHooksRefusesWhenPluginEnabled(t *testing.T) {
-	fakeProfiles(t)
-	settings := filepath.Join(os.Getenv("HOME"), ".claude", "settings.json")
-	os.WriteFile(settings, []byte(`{"enabledPlugins":{"session-index@session-index":true}}`+"\n"), 0o644)
-	code, out, e := runCLI(t, "install-hooks", "--settings", settings, "--skill", "--agent")
-	if code == 0 || !strings.Contains(e, "plugin is enabled") {
-		t.Fatalf("want a refusal, got %d %s %s", code, out, e)
-	}
-	if b, _ := os.ReadFile(settings); strings.Contains(string(b), "ingest") {
-		t.Fatalf("hooks written despite the refusal: %s", b)
-	}
-	code, out, e = runCLI(t, "install-hooks", "--settings", settings, "--force")
-	if code != 0 {
-		t.Fatalf("--force: %d %s %s", code, out, e)
-	}
-	// both present: doctor must say so
-	code, out, _ = runCLI(t, "doctor")
-	if !strings.Contains(out, "plugin is enabled AND") {
-		t.Fatalf("doctor did not warn about double hooks: %q", out)
 	}
 }

@@ -55,7 +55,6 @@ func init() {
 		"stats":           {cmdStats, "stats"},
 		"usage":           {cmdUsage, "usage [--by model|day|week|month|session|project|agent|kind|skill|effort|family|profile|part[,...]] [--since 7d] [--until DATE] [--project S] [--model S] [--session ID] [--agent TYPE] [--kind K] [--profile NAME] [--limit 30] [--json] | usage backfill [--full] | usage dashboard [--out FILE] [filters]"},
 		"doctor":          {cmdDoctor, "doctor [--full]"},
-		"install-hooks":   {cmdInstallHooks, "install-hooks [--settings PATH] [--dry-run] [--skill] [--skill-all-profiles] [--agent] [--launchd [--interval-min 10]] [--force]"},
 		"repair":          {cmdRepair, "repair"},
 		"vacuum":          {cmdVacuum, "vacuum"},
 		"rebuild-derived": {cmdRebuildDerived, "rebuild-derived"},
