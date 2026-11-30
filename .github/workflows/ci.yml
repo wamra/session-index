@@ -65,7 +65,8 @@ jobs:
           go-version-file: go.mod
       - name: Build and check the plugin tree
         run: |
-          v="${GITHUB_SHA::7}"; [ "$GITHUB_REF_TYPE" = tag ] && v="$GITHUB_REF_NAME"
+          v="${GITHUB_SHA::7}"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="$GITHUB_REF_NAME"; export PLUGIN_TAG="$v"; fi
           scripts/build-plugin.sh "$RUNNER_TEMP/plugin" "$v"
           scripts/check-plugin.sh "$RUNNER_TEMP/plugin" "$v"
       - name: Push the plugin branch when it changed

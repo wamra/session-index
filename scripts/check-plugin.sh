@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Gate for a staged plugin tree: CI runs it before publishing, so a bad build never replaces the
 # good plugin branch. Usage: scripts/check-plugin.sh OUT [EXPECTED_VERSION_TEXT]
+# With PLUGIN_TAG=vX.Y.Z set, plugin.json must carry exactly "version": "X.Y.Z"; without it, no version.
 set -euo pipefail
 OUT="${1:?usage: check-plugin.sh OUT [EXPECTED_VERSION_TEXT]}"; WANT="${2:-}"
 fail() { echo "check-plugin: $*" >&2; exit 1; }
@@ -17,11 +18,15 @@ for f in LICENSE README.md skills/session-search/SKILL.md; do
 done
 [ "$(du -sk "$OUT" | cut -f1)" -lt 120000 ] || fail "tree is larger than 120 MB"
 [ ! -e "$OUT/.claude-plugin/marketplace.json" ] || fail "the plugin tree must not carry a marketplace.json (the wammy-plugins marketplace lists it)"
-node - "$OUT" <<'JS' || fail "manifest check failed"
+PLUGIN_TAG="${PLUGIN_TAG:-}" node - "$OUT" <<'JS' || fail "manifest check failed"
 const fs = require('fs'), path = require('path'), out = process.argv[2]
 const read = (p) => JSON.parse(fs.readFileSync(`${out}/${p}`, 'utf8'))
 const plugin = read('.claude-plugin/plugin.json')
-if ('version' in plugin) throw new Error('plugin.json pins a version')
+const tag = process.env.PLUGIN_TAG
+if (tag) {
+  if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error(`tag ${tag} is not vX.Y.Z`)
+  if (plugin.version !== tag.slice(1)) throw new Error(`plugin.json version is ${JSON.stringify(plugin.version)}, want "${tag.slice(1)}"`)
+} else if ('version' in plugin) throw new Error('plugin.json pins a version outside a tag build')
 if (/on PATH/i.test(plugin.description || '') || !/bundled/i.test(plugin.description || '')) throw new Error('plugin.json description must say the binaries are bundled and must not ask for one on PATH')
 if (!plugin.userConfig || !plugin.userConfig.binary) throw new Error('plugin.json has no binary option')
 const hooks = read('hooks/hooks.json')
