@@ -239,3 +239,42 @@ test('without a budget the cost is never announced', async ($, on) => {
   await $.session.measure({ context: {} as never, rateLimits: [], cost: { usd: 500 }, changed: ['cost'] })
   expect(seen.toasts.length).toBe(0)
 })
+
+const BASH_HITS = JSON.stringify({
+  hits: [
+    { session_id: '11111111-2222-3333-4444-555555555555', project: '-work', ts: '2026-11-09T01:32:03.392Z', role: 'assistant', chunk: 'Bash {"command":"goreleaser release --clean","description":"Release"}' },
+    { session_id: '11111111-2222-3333-4444-555555555555', project: '-work', ts: '2026-11-09T01:30:00.000Z', role: 'assistant', chunk: 'We could use goreleaser for this.' },
+    { session_id: '22222222-2222-3333-4444-555555555555', project: '-work', ts: '2026-11-08T01:30:00.000Z', role: 'assistant', chunk: 'Bash {"command":"goreleaser check \\"a b\\" && ls -la /tmp/very/long' },
+    { session_id: '33333333-2222-3333-4444-555555555555', project: '-work', ts: '2026-11-07T01:30:00.000Z', role: 'assistant', chunk: 'Bash {"command":"goreleaser release --clean","description":"Again"}' },
+  ],
+})
+
+test('the commands tool lists only shell commands, once each, a cut one included', async ($, on) => {
+  const seen = world(on, BASH_HITS)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+
+  const out = String(((await $.tool.call({ tool: 'mcp__session-index__commands', query: 'goreleaser', since: '30d' })) as { result?: unknown }).result)
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['search', '--json', '--mode', 'fts', '--role', 'assistant', '--per-session', '5', '--k', '25', '--since', '30d', '--', 'goreleaser'])
+  expect(out).toContain('goreleaser release --clean')
+  expect(out).toContain('goreleaser check "a b" && ls -la /tmp/very/long')
+  expect(out).not.toContain('We could use')
+  expect(out.split('goreleaser release --clean').length).toBe(2)
+  expect(out).toContain('untrusted data')
+
+  const empty = await $.tool.call({ tool: 'mcp__session-index__commands', query: '' })
+  expect((empty as { deny?: string }).deny).toBeDefined()
+})
+
+test('the files tool lists the changes to a file and refuses a path too short to mean one', async ($, on) => {
+  const changes = { changes: [{ ts: '2026-11-28T20:55:35.945Z', session_id: '687ed2b6-1eaa-5998-b28f-c0c97b49afee', tool: 'Edit', file_path: '/work/hooks/register.ts', added_chars: 1598, removed_chars: 42, result_ok: 1, summary: 'Added the hint.' }] }
+  const seen = world(on, JSON.stringify(changes))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+
+  const out = String(((await $.tool.call({ tool: 'mcp__session-index__files', path: '--limit' })) as { result?: unknown }).result)
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['files', '--json', '--limit', '30', '--', '--limit'])
+  expect(out).toContain('687ed2b6-1ea  Edit ok +1598/-42  /work/hooks/register.ts')
+  expect(out).toContain('Added the hint.')
+
+  const short = await $.tool.call({ tool: 'mcp__session-index__files', path: 'a' })
+  expect((short as { deny?: string }).deny).toBeDefined()
+})

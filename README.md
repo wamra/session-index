@@ -5,7 +5,8 @@ Claude Code forgets. Old transcripts expire and compaction hides earlier detail.
 - **Lossless.** Every transcript line is stored, and `session-index restore` rebuilds a session byte for byte (a test covers it).
 - **Searchable.** Full text, meaning (embeddings from Ollama or a hosted provider) or both, and one command that shows where a token first appeared: `search --oldest`, `show --find`.
 - **Usage and cost.** Tokens and estimated cost by model, day, project, session or agent, plus an offline HTML dashboard.
-- **Inside Claude Code.** A search skill, the `session-searcher` agent, usage skills, and `search` and `show` tools with a `/sessions` command.
+- **Inside Claude Code.** A search skill, the `session-searcher` agent, usage skills, a `/sessions` command, and four tools: `search`, `show`, `commands` (how a shell command was run before) and `files` (which sessions changed a file).
+- **Hints, not blocks.** Claude is told the archive exists, and gets one short hint when it greps transcript files, when a prompt refers to an earlier session, and after a compaction. A notice appears if nothing has been archived for three days, or when a session passes a cost budget you set. Each of these has a switch under Settings.
 - **Safe to leave on.** Hooks never fail a session, the archive stays on your machine, and it can be encrypted at rest.
 
 ## Install
