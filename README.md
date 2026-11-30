@@ -18,7 +18,7 @@ claude plugin marketplace add wamra/wammy-plugins
 claude plugin install session-index@wammy-plugins
 ```
 
-Restart Claude Code (or run `/reload-plugins`). The search tools are a mod, which needs Claude Code v2.1.287 or later.
+Restart Claude Code (or run `/reload-plugins`). The tools and hints are a mod, tested on Claude Code v2.1.329.
 
 | | Command |
 |---|---|

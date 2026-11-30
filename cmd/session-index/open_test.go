@@ -3,6 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -101,4 +105,39 @@ func TestCLIOpenUsage(t *testing.T) {
 	if code, _, e := runCLI(t, "open", "--sessions", "0"); code != 2 {
 		t.Fatalf("sessions 0: %d %s", code, e)
 	}
+}
+
+// The mod's commands tool finds shell commands by this shape: a Bash call is
+// archived as a searchable chunk that starts `Bash {"command":`.
+func TestBashCallIsSearchableAsACommandChunk(t *testing.T) {
+	root, _ := seedRoot(t)
+	p := filepath.Join(root, "proj", tsid+".jsonl")
+	line := fmt.Sprintf(`{"type":"assistant","uuid":"a2","sessionId":"%s","timestamp":"2026-01-01T00:00:03Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"goreleaser release --clean","description":"Release"}}]}}`, tsid)
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintln(f, line)
+	f.Close()
+	if code, _, e := runCLI(t, "sweep"); code != 0 {
+		t.Fatalf("sweep %d %s", code, e)
+	}
+	code, out, e := runCLI(t, "search", "--json", "--mode", "fts", "--role", "assistant", "--per-session", "5", "--k", "25", "--", "goreleaser")
+	if code != 0 {
+		t.Fatalf("search %d %s", code, e)
+	}
+	var res struct {
+		Hits []struct {
+			Chunk string `json:"chunk"`
+		} `json:"hits"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range res.Hits {
+		if strings.HasPrefix(h.Chunk, `Bash {"command":"goreleaser release --clean"`) {
+			return
+		}
+	}
+	t.Fatalf("no hit starts with the Bash command chunk: %s", out)
 }

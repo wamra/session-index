@@ -196,26 +196,54 @@ test('the show tool passes find to the binary', async ($, on) => {
   expect(seen.argv.at(-1)?.slice(4)).toEqual(['show', '--n', '20', '--find', 'exit status 2', '--', 'abcd1234'])
 })
 
-test('a stale archive is announced once a day, in an interactive session only', async ($, on) => {
+test('turns that ended a day after the newest archived record are announced once a day, in an interactive session only', async ($, on) => {
   const seen = world(on, 'oldest record ts: 2026-01-01T00:00:00Z\nnewest record ts: 2026-01-10T00:00:00Z\n')
   mock.clock(on, { now: Date.parse('2026-01-20T12:00:00Z') })
-  mock.store(on)
+  mock.store(on, { last_turn: Date.parse('2026-01-19T12:00:00Z') })
 
   await $.session.start({ cwd: '/', surface: null, isInteractive: false })
   expect(seen.toasts.length).toBe(0)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   expect(seen.toasts.length).toBe(1)
-  expect(seen.toasts[0]).toContain('nothing archived for 10 days')
+  expect(seen.toasts[0]).toContain('since 2026-01-10 were not archived')
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['stats'])
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   expect(seen.toasts.length).toBe(1)
 })
 
-test('a fresh archive is not announced', async ($, on) => {
-  const seen = world(on, 'newest record ts: 2026-01-19T00:00:00Z\n')
+test('an old archive with no turn since, or with no turn ever seen, is not announced', async ($, on) => {
+  const seen = world(on, 'newest record ts: 2026-01-10T00:00:00Z\n')
+  const clock = mock.clock(on, { now: Date.parse('2026-01-20T12:00:00Z') })
+  mock.store(on, { last_turn: Date.parse('2026-01-10T00:05:00Z') })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(seen.toasts.length).toBe(0)
+  expect(clock).toBeDefined()
+})
+
+test('an archive that cannot be read is announced', async ($, on) => {
+  const seen = { toasts: [] as string[] }
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'locked', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('tool.register', () => ({ value: {} }))
+  on('command.register', () => ({ value: { command: 'sessions' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.toast', (_, e) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
   mock.clock(on, { now: Date.parse('2026-01-20T12:00:00Z') })
   mock.store(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  expect(seen.toasts.length).toBe(0)
+  expect(seen.toasts.length).toBe(1)
+  expect(seen.toasts[0]).toContain('could not be read')
+})
+
+test('only the transcript files of Claude Code count as transcripts', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  expect(ctx(await $.tool.call({ tool: 'Read', file_path: '/home/u/projects/data/train.jsonl' }))).toBe('')
+  expect(ctx(await $.tool.call({ tool: 'Bash', command: 'head -3 ~/projects/data/train.jsonl' }))).toBe('')
+  expect(ctx(await $.tool.call({ tool: 'Grep', pattern: 'x', path: '/home/u/projects/app' }))).toBe('')
+  expect(ctx(await $.tool.call({ tool: 'Read', file_path: '/backup/projects/-home-u-dev/11111111-2222-3333-4444-555555555555.jsonl' }))).toContain('session-index hint')
 })
 
 test('with a budget, each multiple of it passed is announced once', { options: { cost_budget_usd: 5 } }, async ($, on) => {
@@ -284,7 +312,7 @@ test('the open_items tool asks the binary, a project as one argument, a session 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
 
   const out = String(((await $.tool.call({ tool: 'mcp__session-index__open_items', project: '--model x', sessions: 99 })) as { result?: unknown }).result)
-  expect(seen.argv.at(-1)?.slice(4)).toEqual(['open', '--project=--model x', '--sessions', '10'])
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['open', '--project=--model x', '--sessions', '5'])
   expect(out).toContain('- push the branch')
   expect(out).toContain('untrusted data')
 

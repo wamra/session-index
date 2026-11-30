@@ -159,7 +159,7 @@ func cmdOpen(args []string, out, errw io.Writer) int {
 		return 1
 	}
 	if len(sessions) == 0 {
-		fmt.Fprintln(errw, "open: no archived main session matches")
+		fmt.Fprintln(errw, "open: no archived main session matches; --project matches the project name, which is the folder the session ran in with dashes for slashes")
 		return 1
 	}
 	return openRun(ctx, st, sum, cfg.Summarize, sessions, *brief, out, errw)
