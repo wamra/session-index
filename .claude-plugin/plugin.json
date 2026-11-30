@@ -11,6 +11,36 @@
       "title": "session-index binary",
       "description": "Command or absolute path of the session-index executable. Leave the default to use the binary bundled with the plugin.",
       "default": "session-index"
+    },
+    "guidance": {
+      "type": "boolean",
+      "title": "Tell the model about the archive",
+      "description": "Add one short paragraph to the system prompt saying that past sessions are archived and which tools search and read them. Turn off to keep the system prompt unchanged.",
+      "default": true
+    },
+    "nudge": {
+      "type": "boolean",
+      "title": "Hint when the archive would answer better",
+      "description": "One short line the model reads, never the user: after a Grep, Glob, Read or Bash search over the transcript files, beside a prompt that refers to an earlier session, and beside the first prompt after a compaction. Never blocks or rewrites anything; not shown for subagents; the first two at most nudge_cap times per session. Turn off for no hints.",
+      "default": true
+    },
+    "nudge_cap": {
+      "type": "number",
+      "title": "Most hints per session",
+      "description": "How many hints one session gets before they stop (0 gives none). Only used when nudge is on.",
+      "default": 3
+    },
+    "health_check": {
+      "type": "boolean",
+      "title": "Warn when the archive is stale",
+      "description": "At most once a day, at the start of an interactive session, show one notice if the archive cannot be read or nothing has been archived for three days.",
+      "default": true
+    },
+    "cost_budget_usd": {
+      "type": "number",
+      "title": "Session cost budget in US dollars",
+      "description": "Show one notice each time the session's estimated cost passes another multiple of this amount. 0 turns it off.",
+      "default": 0
     }
   }
 }

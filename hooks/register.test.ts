@@ -1,4 +1,6 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
+
+type On = Parameters<typeof mock.store>[0]
 
 const HITS = JSON.stringify({
   hits: [
@@ -105,4 +107,135 @@ test('a session id cannot be an option', async ($, on) => {
 
   const bad = await $.tool.call({ tool: 'mcp__session-index__show', session_id: '--n' })
   expect((bad as { deny?: string }).deny).toBeDefined()
+})
+
+// The engine beneath the mod for the nudge tests: the binary answers `stdout`, and every toast and process call is kept.
+function world(on: On, stdout = 'ok') {
+  const seen = { argv: [] as (readonly string[])[], toasts: [] as string[] }
+  on('process.run', (_, e) => {
+    seen.argv.push(e.argv)
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('tool.register', () => ({ value: {} }))
+  on('command.register', () => ({ value: { command: 'sessions' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }))
+  on('ui.toast', (_, e) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('tool.call', () => ({ result: {} }))
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  on('prompt.compose', () => ({ sections: [] }))
+  on('session.compact', () => ({ messages: MSGS }))
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  return seen
+}
+
+const COMPOSE = { model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, sections: [] }
+const MSGS = [{ role: 'user' as const, text: 'earlier', toolUses: [] }]
+const ctx = (r: unknown) => ((r as { context?: readonly string[] }).context ?? []).join('\n')
+
+test('a search over the transcript files gets one hint after its result, at most three a session, never in a subagent', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+
+  expect(ctx(await $.tool.call({ tool: 'Grep', pattern: 'x', path: '/work/src' }))).toBe('')
+  expect(ctx(await $.tool.call({ tool: 'Bash', command: 'ls ~/.claude/projects' }))).toBe('')
+  expect(ctx(await $.tool.call({ tool: 'Grep', pattern: 'x', path: '/home/u/.claude/projects/-work', agentId: 'a1' }))).toBe('')
+
+  expect(ctx(await $.tool.call({ tool: 'Grep', pattern: 'x', path: '/home/u/.claude/projects/-work' }))).toContain('mcp__session-index__search')
+  expect(ctx(await $.tool.call({ tool: 'Bash', command: 'rg -l firewall ~/.claude-work/projects' }))).toContain('session-index hint')
+  expect(ctx(await $.tool.call({ tool: 'Read', file_path: '/home/u/.claude/projects/-work/abc.jsonl' }))).toContain('session-index hint')
+  expect(ctx(await $.tool.call({ tool: 'Glob', pattern: '/home/u/.claude/projects/**/*.jsonl' }))).toBe('')
+})
+
+test('with nudge off there is no hint', { options: { nudge: false } }, async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  expect(ctx(await $.tool.call({ tool: 'Grep', pattern: 'x', path: '/home/u/.claude/projects/-work' }))).toBe('')
+  expect(ctx(await $.prompt.submit({ text: 'what did we do last time?' } as never))).toBe('')
+})
+
+test('a prompt that refers to an earlier session gets the hint; an ordinary prompt and a slash command do not', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+
+  const plain = await $.prompt.submit({ text: 'rename this function' } as never)
+  expect(ctx(plain)).toBe('')
+  const past = await $.prompt.submit({ text: 'how did we fix the firewall rule last time?' } as never)
+  expect((past as { text?: string }).text).toBe('how did we fix the firewall rule last time?')
+  expect(ctx(past)).toContain('mcp__session-index__search')
+})
+
+test('the first prompt after a compaction names the session to read back, once', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+
+  await $.session.compact({ trigger: 'precompute', messages: MSGS })
+  expect(ctx(await $.prompt.submit({ text: 'go on' } as never))).toBe('')
+  await $.session.compact({ trigger: 'manual', messages: MSGS })
+  expect(ctx(await $.prompt.submit({ text: 'go on' } as never))).toContain('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')
+  expect(ctx(await $.prompt.submit({ text: 'go on' } as never))).toBe('')
+})
+
+test('the system prompt gets one section, and none for the bare prompt', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+
+  const full = await $.prompt.compose({ ...COMPOSE, traits: [] } as never)
+  expect(full.sections.map((x) => x.id)).toEqual(['session-index:guidance'])
+  const bare = await $.prompt.compose({ ...COMPOSE, traits: ['bare'] } as never)
+  expect(bare.sections.length).toBe(0)
+})
+
+test('the show tool passes find to the binary', async ($, on) => {
+  const seen = world(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  await $.tool.call({ tool: 'mcp__session-index__show', session_id: 'abcd1234', find: 'exit status 2' })
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['show', '--n', '20', '--find', 'exit status 2', '--', 'abcd1234'])
+})
+
+test('a stale archive is announced once a day, in an interactive session only', async ($, on) => {
+  const seen = world(on, 'oldest record ts: 2026-01-01T00:00:00Z\nnewest record ts: 2026-01-10T00:00:00Z\n')
+  mock.clock(on, { now: Date.parse('2026-01-20T12:00:00Z') })
+  mock.store(on)
+
+  await $.session.start({ cwd: '/', surface: null, isInteractive: false })
+  expect(seen.toasts.length).toBe(0)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(seen.toasts.length).toBe(1)
+  expect(seen.toasts[0]).toContain('nothing archived for 10 days')
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(seen.toasts.length).toBe(1)
+})
+
+test('a fresh archive is not announced', async ($, on) => {
+  const seen = world(on, 'newest record ts: 2026-01-19T00:00:00Z\n')
+  mock.clock(on, { now: Date.parse('2026-01-20T12:00:00Z') })
+  mock.store(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(seen.toasts.length).toBe(0)
+})
+
+test('with a budget, each multiple of it passed is announced once', { options: { cost_budget_usd: 5 } }, async ($, on) => {
+  const seen = world(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  const at = (usd: number) => $.session.measure({ context: {} as never, rateLimits: [], cost: { usd }, changed: ['cost'] })
+
+  await at(4.9)
+  expect(seen.toasts.length).toBe(0)
+  await at(5.2)
+  await at(6)
+  expect(seen.toasts.length).toBe(1)
+  expect(seen.toasts[0]).toContain('$5.20')
+  await at(10.1)
+  expect(seen.toasts.length).toBe(2)
+})
+
+test('without a budget the cost is never announced', async ($, on) => {
+  const seen = world(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  await $.session.measure({ context: {} as never, rateLimits: [], cost: { usd: 500 }, changed: ['cost'] })
+  expect(seen.toasts.length).toBe(0)
 })
