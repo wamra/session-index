@@ -209,7 +209,7 @@ const STALE_HOURS = 24
 const HEALTH_TIMEOUT_MS = 5000
 const TURN_NOTE_MS = 600_000
 const OPEN_TIMEOUT_MS = 300_000
-const USAGE_TIMEOUT_MS = 20_000
+const USAGE_TIMEOUT_MS = 5000
 const DAILY_CHECK_MS = 600_000
 
 type Options = { binary?: string; guidance?: boolean; nudge?: boolean; nudge_cap?: number; health_check?: boolean; cost_budget_usd?: number; cost_budget_daily_usd?: number }
@@ -556,7 +556,8 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => nudgeCall($, e, next as never, 'bash', sess, bin, nudge, cap)).catch(($, e, next) => next(e))
 
   // When a turn last ended, for the stale-archive check: kept across sessions, written at most every ten minutes. The
-  // daily budget is checked here too, at the first turn and then at most every ten minutes.
+  // daily budget is checked here too, at the first turn and then at most every ten minutes, waiting five seconds at
+  // most. Both run before the turn is passed on: a call made after it is not answered.
   on('turn.complete', async ($, e, next) => {
     try {
       const now = await $.clock.now()

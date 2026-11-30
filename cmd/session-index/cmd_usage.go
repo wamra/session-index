@@ -346,7 +346,11 @@ func loadUsage(ctx context.Context, st *store.Store, f tokuse.Filter, ownOnly bo
 			fmt.Fprintf(errw, "usage: skipping peer %s (%s): %v\n", p.Name, p.Path, err)
 			continue
 		}
-		more, err := tokuse.Load(ctx, ps.DB(), f)
+		// A peer's rows may carry no profile: they take the peer's name, so the
+		// profile filter is applied here, after that, not in the query.
+		pf := f
+		pf.Profile = ""
+		more, err := tokuse.Load(ctx, ps.DB(), pf)
 		ps.Close()
 		if err != nil {
 			fmt.Fprintf(errw, "usage: skipping peer %s (%s): %v (it may predate usage tracking: run \"session-index usage backfill\" on that machine)\n", p.Name, p.Path, err)
@@ -361,6 +365,9 @@ func loadUsage(ctx context.Context, st *store.Store, f tokuse.Filter, ownOnly bo
 			seen[k] = struct{}{}
 			if r.Profile == "" {
 				r.Profile = p.Name
+			}
+			if f.Profile != "" && !strings.Contains(strings.ToLower(r.Profile), strings.ToLower(f.Profile)) {
+				continue
 			}
 			recs = append(recs, r)
 			added = true
