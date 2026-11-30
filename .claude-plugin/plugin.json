@@ -1,6 +1,6 @@
 {
   "name": "session-index",
-  "description": "Lossless, searchable archive of your Claude Code sessions with usage and cost reports: hooks keep it current; skills, the session-searcher agent, four tools (search, show, commands, files) and /sessions query it, with hints that point Claude at the archive. Binaries for macOS, Linux and Windows are bundled.",
+  "description": "Lossless, searchable archive of your Claude Code sessions with usage and cost reports: hooks keep it current; skills, the session-searcher agent, five tools (search, show, commands, files, open_items) and /sessions query it, with hints that point Claude at the archive. Binaries for macOS, Linux and Windows are bundled.",
   "license": "MIT",
   "author": {
     "name": "wamra"

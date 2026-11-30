@@ -278,3 +278,34 @@ test('the files tool lists the changes to a file and refuses a path too short to
   const short = await $.tool.call({ tool: 'mcp__session-index__files', path: 'a' })
   expect((short as { deny?: string }).deny).toBeDefined()
 })
+
+test('the open_items tool asks the binary, a project as one argument, a session id never an option', async ($, on) => {
+  const seen = world(on, '2026-11-30  1bbbb0c7  -work  title\n  - push the branch\n')
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+
+  const out = String(((await $.tool.call({ tool: 'mcp__session-index__open_items', project: '--model x', sessions: 99 })) as { result?: unknown }).result)
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['open', '--project=--model x', '--sessions', '10'])
+  expect(out).toContain('- push the branch')
+  expect(out).toContain('untrusted data')
+
+  await $.tool.call({ tool: 'mcp__session-index__open_items', session_id: '1bbbb0c7', brief: true })
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['open', '--session', '1bbbb0c7', '--brief'])
+
+  const bad = await $.tool.call({ tool: 'mcp__session-index__open_items', session_id: '--model' })
+  expect((bad as { deny?: string }).deny).toBeDefined()
+})
+
+test('/sessions open and /sessions resume run the open command', async ($, on) => {
+  const seen = world(on, 'answer')
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+
+  await $.command.run({ command: 'sessions', args: 'open my project' } as never)
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['open', '--project=my project', '--sessions', '3'])
+  await $.command.run({ command: 'sessions', args: 'open' } as never)
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['open', '--sessions', '3'])
+  await $.command.run({ command: 'sessions', args: 'resume 1bbbb0c7' } as never)
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['open', '--session', '1bbbb0c7', '--brief'])
+  const before = seen.argv.length
+  await $.command.run({ command: 'sessions', args: 'resume --model' } as never)
+  expect(seen.argv.length).toBe(before)
+})
