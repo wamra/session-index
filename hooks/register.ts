@@ -209,9 +209,67 @@ const STALE_HOURS = 24
 const HEALTH_TIMEOUT_MS = 5000
 const TURN_NOTE_MS = 600_000
 const OPEN_TIMEOUT_MS = 300_000
+const USAGE_TIMEOUT_MS = 20_000
+const DAILY_CHECK_MS = 600_000
 
-type Options = { binary?: string; guidance?: boolean; nudge?: boolean; nudge_cap?: number; health_check?: boolean; cost_budget_usd?: number }
-type Session = { probe: Promise<boolean> | undefined; nudged: number; compacted: boolean; costSteps: number; turnNoted: number }
+type Options = { binary?: string; guidance?: boolean; nudge?: boolean; nudge_cap?: number; health_check?: boolean; cost_budget_usd?: number; cost_budget_daily_usd?: number }
+type Session = { probe: Promise<boolean> | undefined; nudged: number; compacted: boolean; costSteps: number; turnNoted: number; dailyChecked: number }
+
+// What the archive says was spent, and who spent the most of it: the total and the first group of a usage report grouped
+// by agent ("main" is the main conversation). undefined when the report cannot be read.
+type Spend = { usd: number; top?: { agent: string; usd: number } }
+
+export function spendOf(stdout: string): Spend | undefined {
+  try {
+    const r = JSON.parse(stdout) as { total?: { cost_usd?: number }; groups?: { key?: string; cost_usd?: number }[] }
+    const usd = r.total?.cost_usd
+    if (typeof usd !== 'number') return undefined
+    const g = r.groups?.[0]
+    return { usd, top: g && typeof g.key === 'string' && typeof g.cost_usd === 'number' && g.cost_usd > 0 ? { agent: g.key, usd: g.cost_usd } : undefined }
+  } catch {
+    return undefined
+  }
+}
+
+const money = (v: number) => `$${v.toFixed(2)}`
+const topText = (s: Spend | undefined) => (s?.top ? ` Most of what is archived so far: ${s.top.agent === 'main' ? 'the main conversation' : `the ${s.top.agent} agent`}, ${money(s.top.usd)}.` : '')
+
+// The local calendar day of a time, as the usage report's --since takes it.
+export function localDay(ms: number): string {
+  const d = new Date(ms)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+
+async function spend($: EngineInterface, bin: string, filter: string[]): Promise<Spend | undefined> {
+  const r = await run($, bin, ['usage', '--json', '--by', 'agent', '--limit', '1', ...filter], USAGE_TIMEOUT_MS)
+  return r.ok ? spendOf(r.text) : undefined
+}
+
+// The session budget: one toast each time the session's estimated cost passes another multiple of it, naming the agent
+// that spent the most of what the archive holds for the session.
+async function sessionBudget($: EngineInterface, bin: string, sess: Session, budget: number, usd: number) {
+  const steps = Math.floor(usd / budget)
+  if (steps <= sess.costSteps) return
+  sess.costSteps = steps
+  const id = await $.session.id()
+  const s = await spend($, bin, ['--own', '--session', id]).catch(() => undefined)
+  $.ui.toast(`session-index: this session has cost about ${money(usd)} (budget ${money(budget)}).${topText(s)}`)
+}
+
+// The daily budget: what every archived session of today cost, on every machine whose archive is readable here. One
+// toast each time the day's total passes another multiple of the budget; the count is kept across sessions.
+async function dailyBudgetCheck($: EngineInterface, bin: string, budget: number) {
+  const day = localDay(await $.clock.now())
+  const s = await spend($, bin, ['--since', day])
+  if (!s) return
+  const steps = Math.floor(s.usd / budget)
+  const seen = (await $.store.get('daily_budget')) as { day?: string; steps?: number } | undefined
+  const before = seen?.day === day ? Number(seen.steps ?? 0) : 0
+  if (steps <= before) return
+  await $.store.set('daily_budget', { day, steps })
+  $.ui.toast(`session-index: today's archived sessions have cost about ${money(s.usd)} (daily budget ${money(budget)}).${topText(s)}`)
+}
 
 // Asked once per session: does the binary run? Answered from the cache afterwards, so no nudge costs a process.
 function probeOnce($: EngineInterface, sess: Session, bin: string): Promise<boolean> {
@@ -277,13 +335,16 @@ export const register: Register = (on, options) => {
   const healthCheck = o.health_check !== false
   const budgetOpt = Number(o.cost_budget_usd ?? 0)
   const budget = Number.isFinite(budgetOpt) && budgetOpt > 0 ? budgetOpt : 0
-  const sess: Session = { probe: undefined, nudged: 0, compacted: false, costSteps: 0, turnNoted: 0 }
+  const dailyOpt = Number(o.cost_budget_daily_usd ?? 0)
+  const dailyBudget = Number.isFinite(dailyOpt) && dailyOpt > 0 ? dailyOpt : 0
+  const sess: Session = { probe: undefined, nudged: 0, compacted: false, costSteps: 0, turnNoted: 0, dailyChecked: 0 }
 
   on('session.start', async ($, e, next) => {
     sess.probe = undefined
     sess.nudged = 0
     sess.compacted = false
     sess.costSteps = 0
+    sess.dailyChecked = 0
     await $.tool.register({
       name: 'search',
       description:
@@ -494,7 +555,8 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'Read' }, async ($, e, next) => nudgeCall($, e, next as never, 'read', sess, bin, nudge, cap)).catch(($, e, next) => next(e))
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => nudgeCall($, e, next as never, 'bash', sess, bin, nudge, cap)).catch(($, e, next) => next(e))
 
-  // When a turn last ended, for the stale-archive check: kept across sessions, written at most every ten minutes.
+  // When a turn last ended, for the stale-archive check: kept across sessions, written at most every ten minutes. The
+  // daily budget is checked here too, at the first turn and then at most every ten minutes.
   on('turn.complete', async ($, e, next) => {
     try {
       const now = await $.clock.now()
@@ -502,24 +564,21 @@ export const register: Register = (on, options) => {
         sess.turnNoted = now
         await $.store.set('last_turn', now)
       }
+      if (dailyBudget > 0 && (sess.dailyChecked === 0 || now - sess.dailyChecked > DAILY_CHECK_MS)) {
+        sess.dailyChecked = now
+        await dailyBudgetCheck($, bin, dailyBudget)
+      }
     } catch {
       // never fail a turn
     }
     return next(e)
   })
 
-  // The cost guard: with a budget set, one toast each time the session's estimated cost passes another multiple of it.
+  // The cost guard: with a session budget set, one toast each time the session's estimated cost passes another multiple.
   on('session.measure', async ($, e, next) => {
     try {
       const usd = e.cost?.usd
-      if (budget > 0 && typeof usd === 'number' && e.changed.includes('cost')) {
-        const steps = Math.floor(usd / budget)
-        if (steps > sess.costSteps) {
-          sess.costSteps = steps
-          const id = (await $.session.id()).slice(0, 8)
-          $.ui.toast(`session-index: this session has cost about $${usd.toFixed(2)} (budget $${budget.toFixed(2)}). "session-index usage --by agent --session ${id}" shows where it went.`)
-        }
-      }
+      if (budget > 0 && typeof usd === 'number' && e.changed.includes('cost')) await sessionBudget($, bin, sess, budget, usd)
     } catch {
       // never fail a measurement
     }

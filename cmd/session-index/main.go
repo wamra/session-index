@@ -54,7 +54,7 @@ func init() {
 		"summarize":       {cmdSummarize, "summarize [--max N] [--budget 60s] [--model NAME] [--parallel P] [--kind tool,change,asset] [--retry-failed [REASON]]"},
 		"restore":         {cmdRestore, "restore SESSION_ID|plans:PROFILE[/FILE]|paste-cache:PROFILE|tasks:PROFILE|uploads:PROFILE (--to DIR | --in-place) [--with-file-history] [--with-profile-dirs]"},
 		"stats":           {cmdStats, "stats"},
-		"usage":           {cmdUsage, "usage [--by model|day|week|month|session|project|agent|kind|skill|effort|family|profile|part[,...]] [--since 7d] [--until DATE] [--project S] [--model S] [--session ID] [--agent TYPE] [--kind K] [--profile NAME] [--limit 30] [--json] | usage backfill [--full] | usage dashboard [--out FILE] [filters]"},
+		"usage":           {cmdUsage, "usage [--by model|day|week|month|session|project|agent|kind|skill|effort|family|profile|part[,...]] [--since 7d] [--until DATE] [--project S] [--model S] [--session ID] [--agent TYPE] [--kind K] [--profile NAME] [--limit 30] [--json] | [--own] | usage backfill [--full] | usage dashboard [--out FILE] [--own] [filters] | usage prices [--json]"},
 		"doctor":          {cmdDoctor, "doctor [--full]"},
 		"repair":          {cmdRepair, "repair"},
 		"vacuum":          {cmdVacuum, "vacuum"},

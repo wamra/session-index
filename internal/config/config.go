@@ -14,6 +14,7 @@ import (
 
 	"github.com/wamra/session-index/internal/paths"
 	"github.com/wamra/session-index/internal/provider"
+	"github.com/wamra/session-index/internal/usage"
 )
 
 // Config is the contents of config.json.
@@ -24,6 +25,10 @@ type Config struct {
 	Summarize provider.SummarizeConfig `json:"summarize"`
 	Search    SearchConfig             `json:"search"`
 	Ingest    IngestConfig             `json:"ingest"`
+	// Pricing replaces or extends the built-in list prices the usage reports
+	// cost with: per model, US dollars per million tokens for input, output,
+	// cache reads and the two cache-write lifetimes.
+	Pricing usage.PricingConfig `json:"pricing"`
 }
 
 // Paths locates the archive and what it reads. An empty value means the default
@@ -224,6 +229,9 @@ func (c Config) Validate() error {
 	if err := c.Summarize.Validate(); err != nil {
 		return err
 	}
+	if err := c.Pricing.Validate(); err != nil {
+		return err
+	}
 	for _, n := range []struct {
 		key string
 		v   int
@@ -274,11 +282,16 @@ type out struct {
 	Summarize summarizeOut `json:"summarize"`
 	Search    SearchConfig `json:"search"`
 	Ingest    IngestConfig `json:"ingest"`
+	// Pricing is shown only when the file sets it; `usage prices` lists the whole table.
+	Pricing *usage.PricingConfig `json:"pricing,omitempty"`
 }
 
 func (c Config) out(comment string) out {
 	e, s := c.Embed, c.Summarize
 	o := out{Comment: comment, Paths: c.Paths, Search: c.Search, Ingest: c.Ingest}
+	if p := c.Pricing; len(p.Models) > 0 || p.USGeoMultiplier != nil || p.WebSearchUSD != nil {
+		o.Pricing = &p
+	}
 	o.Embed = embedOut{e.Provider, e.BaseURL, e.Model, e.Dims, e.DocPrefix, e.QueryPrefix, e.APIKeyEnv, e.Region, e.Profile, e.MaxItemsPerDay}
 	o.Summarize = summarizeOut{s.Provider, s.BaseURL, s.Model, s.APIKeyEnv, s.MaxTokens, *s.Temperature, *s.Enabled, s.MaxItemsPerRun,
 		s.Region, s.Profile, s.MaxItemsPerDay, s.MaxInputChars, s.Kinds}

@@ -337,3 +337,61 @@ test('/sessions open and /sessions resume run the open command', async ($, on) =
   await $.command.run({ command: 'sessions', args: 'resume --model' } as never)
   expect(seen.argv.length).toBe(before)
 })
+
+const USAGE = (total: number, agent: string, top: number) => JSON.stringify({ total: { cost_usd: total }, groups: [{ key: agent, cost_usd: top }] })
+
+test('the session budget notice names the agent that spent the most', { options: { cost_budget_usd: 5 } }, async ($, on) => {
+  const seen = world(on, USAGE(4.1, 'Explore', 3))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  await $.session.measure({ context: {} as never, rateLimits: [], cost: { usd: 5.5 }, changed: ['cost'] })
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['usage', '--json', '--by', 'agent', '--limit', '1', '--own', '--session', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'])
+  expect(seen.toasts.length).toBe(1)
+  expect(seen.toasts[0]).toContain('$5.50')
+  expect(seen.toasts[0]).toContain('the Explore agent, $3.00')
+})
+
+test('the daily budget counts today across sessions and is announced once per multiple', { options: { cost_budget_daily_usd: 50, health_check: false } }, async ($, on) => {
+  let total = 49
+  const seen = { argv: [] as (readonly string[])[], toasts: [] as string[] }
+  on('process.run', (_, e) => {
+    seen.argv.push(e.argv)
+    return { value: { exitCode: 0, stdout: USAGE(total, 'main', 30), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('tool.register', () => ({ value: {} }))
+  on('command.register', () => ({ value: { command: 'sessions' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.toast', (_, e) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  const clock = mock.clock(on, { now: new Date(2026, 0, 20, 12, 0, 0).getTime() })
+  mock.store(on)
+  const turn = () => $.turn.complete({ reason: 'answer' } as never)
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  await turn()
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['usage', '--json', '--by', 'agent', '--limit', '1', '--since', '2026-01-20'])
+  expect(seen.toasts.length).toBe(0)
+
+  // Within ten minutes nothing is asked again.
+  total = 51
+  const asked = seen.argv.length
+  await turn()
+  expect(seen.argv.length).toBe(asked)
+
+  await clock.advance(11 * 60_000)
+  await turn()
+  expect(seen.toasts.length).toBe(1)
+  expect(seen.toasts[0]).toContain('$51.00')
+  expect(seen.toasts[0]).toContain('the main conversation, $30.00')
+
+  // A new session the same day does not repeat the notice; the next multiple does.
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  await turn()
+  expect(seen.toasts.length).toBe(1)
+  total = 101
+  await clock.advance(11 * 60_000)
+  await turn()
+  expect(seen.toasts.length).toBe(2)
+})

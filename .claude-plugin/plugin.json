@@ -39,7 +39,13 @@
     "cost_budget_usd": {
       "type": "number",
       "title": "Session cost budget in US dollars",
-      "description": "Show one notice each time the session's estimated cost passes another multiple of this amount. 0 turns it off.",
+      "description": "Show one notice each time the session's estimated cost passes another multiple of this amount, naming the agent that spent the most. 0 turns it off.",
+      "default": 0
+    },
+    "cost_budget_daily_usd": {
+      "type": "number",
+      "title": "Daily cost budget in US dollars",
+      "description": "Show one notice each time the estimated cost of today's archived sessions, on every machine whose archive is readable here, passes another multiple of this amount. Checked when a turn ends, at most every ten minutes. 0 turns it off.",
       "default": 0
     }
   }

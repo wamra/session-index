@@ -21,6 +21,7 @@ import (
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/search"
 	"github.com/wamra/session-index/internal/store"
+	tokuse "github.com/wamra/session-index/internal/usage"
 )
 
 func homeDir() string {
@@ -83,6 +84,9 @@ func loadConfig() (config.Config, error) {
 	}
 	search.SetTuning(c.Search.DefaultK, c.Search.RRFK, time.Duration(c.Search.EmbedTimeoutMS)*time.Millisecond, c.Search.MaxTerms)
 	ingest.SetBackoff(time.Duration(c.Ingest.BackoffSeconds) * time.Second)
+	if err := tokuse.SetPricing(c.Pricing); err != nil {
+		return config.Config{}, fmt.Errorf("config %s: %w", configPath(), err)
+	}
 	return c, nil
 }
 

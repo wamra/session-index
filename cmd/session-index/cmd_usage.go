@@ -10,14 +10,18 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/wamra/session-index/internal/paths"
+	"github.com/wamra/session-index/internal/store"
 	tokuse "github.com/wamra/session-index/internal/usage"
 )
 
-const usageNote = "est. $ = Claude API list price as of " + tokuse.PricingAsOf + "; a subscription is not billed per token"
+const usageNote = "est. $ = Claude API list price as of " + tokuse.PricingAsOf + " (or the prices in the config: usage prices); a subscription is not billed per token"
 
 // cmdUsage reports token usage and list-price cost from the usage table:
 // usage [flags], usage backfill [--full], usage dashboard [--out FILE].
@@ -28,12 +32,19 @@ func cmdUsage(args []string, out, errw io.Writer) int {
 			return usageBackfill(args[1:], out, errw)
 		case "dashboard":
 			return usageDashboard(args[1:], out, errw)
+		case "prices":
+			return usagePrices(args[1:], out, errw)
 		}
+	}
+	if _, err := loadConfig(); err != nil {
+		fmt.Fprintf(errw, "usage: %v\n", err)
+		return 1
 	}
 	fs := newFlags("usage", errw)
 	by := fs.String("by", "model", "group by: "+strings.Join(tokuse.Dims, ", ")+" (comma-separated to combine; \"none\" for totals only)")
 	limit := fs.Int("limit", 30, "max groups (0 = all); time groups keep the latest")
 	asJSON := fs.Bool("json", false, "print JSON")
+	own := fs.Bool("own", false, "only this machine's archive (default: also every peer archive, as search does)")
 	filter := usageFilterFlags(fs)
 	if pos, err := parseInterspersed(fs, args); err != nil || len(pos) > 0 {
 		if err == nil {
@@ -60,7 +71,7 @@ func cmdUsage(args []string, out, errw io.Writer) int {
 	defer st.Close()
 	ctx := context.Background()
 	usageWarn(ctx, st.DB(), errw)
-	recs, err := tokuse.Load(ctx, st.DB(), f)
+	recs, archives, err := loadUsage(ctx, st, f, *own, errw)
 	if err != nil {
 		fmt.Fprintf(errw, "usage: %v\n", err)
 		return 1
@@ -83,7 +94,7 @@ func cmdUsage(args []string, out, errw io.Writer) int {
 			groups = []tokuse.Group{}
 		}
 		b, err := json.MarshalIndent(map[string]any{
-			"by": dims, "groups": groups, "groups_total": all, "total": total,
+			"by": dims, "groups": groups, "groups_total": all, "total": total, "archives": archives,
 			"pricing_as_of": tokuse.PricingAsOf, "pricing_source": tokuse.PricingSource, "note": usageNote,
 		}, "", "  ")
 		if err != nil {
@@ -125,6 +136,9 @@ func cmdUsage(args []string, out, errw io.Writer) int {
 		fmt.Fprintf(out, "%s tokens are from models without a known list price and are not in est. $\n", humanTokens(total.UnpricedTokens))
 	}
 	fmt.Fprintf(out, "%d sessions; %s\n", total.Sessions, usageNote)
+	if len(archives) > 1 {
+		fmt.Fprintf(out, "archives: %s (--own for this machine only)\n", strings.Join(archives, ", "))
+	}
 	return 0
 }
 
@@ -187,8 +201,13 @@ func usageBackfill(args []string, out, errw io.Writer) int {
 }
 
 func usageDashboard(args []string, out, errw io.Writer) int {
+	if _, err := loadConfig(); err != nil {
+		fmt.Fprintf(errw, "usage dashboard: %v\n", err)
+		return 1
+	}
 	fs := newFlags("usage dashboard", errw)
 	outPath := fs.String("out", "", "HTML file to write (default: usage-dashboard.html next to the archive)")
+	own := fs.Bool("own", false, "only this machine's archive (default: also every peer archive)")
 	filter := usageFilterFlags(fs)
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return 2
@@ -206,7 +225,7 @@ func usageDashboard(args []string, out, errw io.Writer) int {
 	defer st.Close()
 	ctx := context.Background()
 	usageWarn(ctx, st.DB(), errw)
-	recs, err := tokuse.Load(ctx, st.DB(), f)
+	recs, _, err := loadUsage(ctx, st, f, *own, errw)
 	if err != nil {
 		fmt.Fprintf(errw, "usage dashboard: %v\n", err)
 		return 1
@@ -268,4 +287,133 @@ func humanUSD(v float64) string {
 		return fmt.Sprintf("$%.0f", v)
 	}
 	return fmt.Sprintf("$%.2f", v)
+}
+
+// usagePeers lists the peer archives the usage reports add to the own one:
+// paths.peers from the config, else every archive next to the profile folder.
+func usagePeers() []paths.Peer {
+	var peers []paths.Peer
+	if list := resolvedPaths().Peers; len(list) > 0 {
+		for _, p := range list {
+			peers = append(peers, paths.Peer{Name: peerName(p), Path: p})
+		}
+	} else if own, pdir := ownProfile(); pdir != "" {
+		peers = paths.DiscoverPeers(pdir, own)
+	}
+	return peers
+}
+
+func sameFile(a, b string) bool {
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		a = ra
+	}
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
+		b = rb
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// loadUsage reads the usage rows matching f from the own archive and, unless
+// ownOnly, from every peer archive (another machine's or profile's). A row
+// present in two archives counts once; a peer that cannot be read is skipped
+// with a note. archives names what was read, the own archive first.
+func loadUsage(ctx context.Context, st *store.Store, f tokuse.Filter, ownOnly bool, errw io.Writer) (recs []tokuse.Rec, archives []string, err error) {
+	if recs, err = tokuse.Load(ctx, st.DB(), f); err != nil {
+		return nil, nil, err
+	}
+	ownName, _ := ownProfile()
+	if ownName == "" {
+		ownName = "own"
+	}
+	archives = []string{ownName}
+	if ownOnly {
+		return recs, archives, nil
+	}
+	type key struct {
+		msg, part, session string
+	}
+	seen := make(map[key]struct{}, len(recs))
+	for _, r := range recs {
+		seen[key{r.MessageID, r.Part, r.SessionID}] = struct{}{}
+	}
+	added := false
+	for _, p := range usagePeers() {
+		if sameFile(p.Path, st.Path()) {
+			continue
+		}
+		ps, err := store.OpenReadOnly(p.Path)
+		if err != nil {
+			fmt.Fprintf(errw, "usage: skipping peer %s (%s): %v\n", p.Name, p.Path, err)
+			continue
+		}
+		more, err := tokuse.Load(ctx, ps.DB(), f)
+		ps.Close()
+		if err != nil {
+			fmt.Fprintf(errw, "usage: skipping peer %s (%s): %v (it may predate usage tracking: run \"session-index usage backfill\" on that machine)\n", p.Name, p.Path, err)
+			continue
+		}
+		archives = append(archives, p.Name)
+		for _, r := range more {
+			k := key{r.MessageID, r.Part, r.SessionID}
+			if _, dup := seen[k]; dup {
+				continue
+			}
+			seen[k] = struct{}{}
+			if r.Profile == "" {
+				r.Profile = p.Name
+			}
+			recs = append(recs, r)
+			added = true
+		}
+	}
+	if added {
+		sort.SliceStable(recs, func(i, j int) bool { return recs[i].TS < recs[j].TS })
+	}
+	return recs, archives, nil
+}
+
+// usagePrices prints the effective price table: the built-in list prices with
+// the config's "pricing" section laid over them.
+func usagePrices(args []string, out, errw io.Writer) int {
+	fs := newFlags("usage prices", errw)
+	asJSON := fs.Bool("json", false, "print JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return 2
+	}
+	if _, err := loadConfig(); err != nil {
+		fmt.Fprintf(errw, "usage prices: %v\n", err)
+		return 1
+	}
+	rows, usGeo, webSearch := tokuse.Prices()
+	if *asJSON {
+		b, err := json.MarshalIndent(map[string]any{
+			"unit": "USD per million tokens", "models": rows, "us_geo_multiplier": usGeo, "web_search_usd": webSearch,
+			"built_in_as_of": tokuse.PricingAsOf, "built_in_source": tokuse.PricingSource, "config": configPath(),
+		}, "", "  ")
+		if err != nil {
+			fmt.Fprintf(errw, "usage prices: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(out, string(b))
+		return 0
+	}
+	num := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintf(tw, "MODEL\tINPUT\tCACHE READ\tCACHE WRITE 5M\tCACHE WRITE 1H\tOUTPUT\tFAST\tSOURCE\t\n")
+	for _, r := range rows {
+		fast := "-"
+		if r.FastMultiplier != 0 {
+			fast = "x" + num(r.FastMultiplier)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n", r.Model, num(r.Input), num(r.CacheRead), num(r.CacheWrite5m), num(r.CacheWrite1h), num(r.Output), fast, r.Source)
+		if lc := r.LongContext; lc != nil {
+			fmt.Fprintf(tw, "  over %d prompt tokens\t%s\t%s\t%s\t%s\t%s\t\t\t\n", lc.ThresholdTokens, num(lc.Input), num(lc.CacheRead), num(lc.CacheWrite5m), num(lc.CacheWrite1h), num(lc.Output))
+		}
+	}
+	tw.Flush()
+	fmt.Fprintf(out, "US dollars per million tokens. US-only inference: x%s. Web search: $%s per request.\n", num(usGeo), num(webSearch))
+	fmt.Fprintf(out, "Built-in prices are the Claude API list prices as of %s (%s).\n", tokuse.PricingAsOf, tokuse.PricingSource)
+	fmt.Fprintf(out, "Change or add a model under \"pricing\" in %s, for example:\n", configPath())
+	fmt.Fprintln(out, `  "pricing": {"models": {"claude-opus-5-5": {"input": 4, "output": 20, "cache_read": 0.2, "cache_write_5m": 5, "cache_write_1h": 8}}}`)
+	return 0
 }
