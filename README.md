@@ -1,0 +1,39 @@
+# session-index
+
+Claude Code forgets. Old transcripts expire and compaction hides earlier detail. `session-index` keeps all of it in a local archive that Claude can search.
+
+- **Lossless.** Every transcript line is stored, and `session-index restore` rebuilds a session byte for byte (a test covers it).
+- **Searchable.** Full text, meaning (embeddings from Ollama or a hosted provider) or both, and one command that shows where a token first appeared: `search --oldest`, `show --find`.
+- **Usage and cost.** Tokens and estimated cost by model, day, project, session or agent, across this machine and every peer archive it can read (`--own` for this one only), plus an offline HTML dashboard. Prices are the Claude API list prices; `session-index usage prices` shows them, and a `pricing` section in the config replaces or adds a model with its own input, output, cache-read, 5-minute and 1-hour cache-write prices.
+- **Inside Claude Code.** A search skill, the `session-searcher` agent, usage skills, a `/sessions` command, and five tools: `search`, `show`, `commands` (how a shell command was run before), `files` (which sessions changed a file) and `open_items` (what recent sessions left unfinished, or a brief for continuing one; also `session-index open`).
+- **Hints, not blocks.** Claude is told the archive exists, and gets one short hint when it greps transcript files, when a prompt refers to an earlier session, and after a compaction. A notice appears if nothing has been archived for three days, or when a session or a day passes a cost budget you set. Each of these has a switch under Settings.
+- **Search other machines.** `session-index publish` writes an encrypted, read-only replica of the archive to a folder you choose (a synced one, for example) after a stretch of inactivity; other machines list it under `paths.peers` and search it after `session-index unlock`. Set the folder as `paths.publish`, run `session-index publish init` once, then set `"publish": {"enabled": true}` (`idle_minutes` 30 and `max_hours` 24 by default); `session-index publish status` shows the last copy.
+- **Safe to leave on.** Hooks never fail a session, the archive stays on your machine, and it can be encrypted at rest.
+
+## Install
+
+Everything installs, updates and uninstalls through the Claude Code plugin commands. The plugin bundles the `session-index` binary for macOS, Linux and Windows (amd64 and arm64).
+
+```
+claude plugin marketplace add wamra/wammy-plugins
+claude plugin install session-index@wammy-plugins
+```
+
+Restart Claude Code (or run `/reload-plugins`). The tools and hints are a mod, tested on Claude Code v2.1.329.
+
+| | Command |
+|---|---|
+| Update | `claude plugin update session-index@wammy-plugins` |
+| Settings | `claude plugin configure session-index@wammy-plugins` |
+| Disable / enable | `claude plugin disable session-index@wammy-plugins` / `claude plugin enable session-index@wammy-plugins` |
+| Uninstall | `claude plugin uninstall session-index@wammy-plugins` |
+
+Uninstalling removes the plugin and its stored options. The archive is yours and stays, by default in `~/.claude/cache/session-archive/` (or `~/.index/` on a new install). Delete that folder to remove it. Run `session-index doctor` (while the plugin is enabled, Claude can run it from the Bash tool) to check the archive and the hooks.
+
+Semantic search needs Ollama with `embeddinggemma`, or another provider set in `~/.config/session-index/config.json`. Without one, search falls back to full text.
+
+**Installed it the old way?** Run `session-index doctor`. It lists leftovers from earlier routes (a plugin from the old `session-index` marketplace, hooks in `settings.json`, copied skills) and prints the commands that remove them.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
