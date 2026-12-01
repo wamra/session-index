@@ -135,6 +135,9 @@ func cmdIngest(args []string, out, errw io.Writer) (code int) {
 			fmt.Fprintf(errw, "session-index: start embed: %v\n", err)
 		}
 	}
+	if *hook {
+		publishAfterHook(errw)
+	}
 	if failed > 0 && !*hook {
 		return 1
 	}

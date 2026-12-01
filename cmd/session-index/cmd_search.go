@@ -93,7 +93,7 @@ func searchPeers(extra []string, errw io.Writer) []paths.Peer {
 	for _, p := range extra {
 		peers = append(peers, paths.Peer{Name: peerName(p), Path: p})
 	}
-	return peers
+	return usablePeers(peers, "search", errw)
 }
 
 func cmdSearch(args []string, out, errw io.Writer) int {

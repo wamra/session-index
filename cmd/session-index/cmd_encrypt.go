@@ -256,6 +256,11 @@ type keyTarget struct {
 func keyTargets() ([]keyTarget, error) {
 	own, _ := ownProfile()
 	all := append([]paths.Peer{{Name: own, Path: dbPath()}}, searchPeers(nil, io.Discard)...)
+	if cfg, err := loadConfig(); err == nil {
+		if d, err := publishDir(cfg, ""); err == nil {
+			all = append(all, paths.Peer{Name: own + " replica", Path: filepath.Join(d, replicaName)})
+		}
+	}
 	seen := map[string]bool{}
 	var out []keyTarget
 	for _, a := range all {

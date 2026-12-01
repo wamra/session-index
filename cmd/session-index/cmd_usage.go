@@ -337,7 +337,7 @@ func loadUsage(ctx context.Context, st *store.Store, f tokuse.Filter, ownOnly bo
 		seen[key{r.MessageID, r.Part, r.SessionID}] = struct{}{}
 	}
 	added := false
-	for _, p := range usagePeers() {
+	for _, p := range usablePeers(usagePeers(), "usage", errw) {
 		if sameFile(p.Path, st.Path()) {
 			continue
 		}

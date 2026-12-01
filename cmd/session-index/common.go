@@ -115,12 +115,22 @@ func newSummarizer(cfg config.Config, model string) (provider.Summarizer, error)
 
 func claudeDir() string { return resolvedPaths().ClaudeDir }
 
-// ownProfile returns this machine's profile name (basename of the resolved
+// ownProfile returns this machine's profile name (paths.profile when set,
+// else the basename of the resolved
 // ~/.claude) and the profiles directory (its parent). When ~/.claude is a
 // plain directory (not under a profiles tree) the name is "default" and the
 // profiles directory is empty, which disables peer discovery.
 func ownProfile() (name, profilesDir string) {
 	name, profilesDir = paths.Profiles(claudeDir())
+	// paths.profile (or SESSION_INDEX_PROFILE) names this machine whatever
+	// ~/.claude is: it keeps the name when ~/.claude stops being a link into
+	// a profiles folder.
+	if p := resolvedPaths().Profile; p != "" {
+		if name == ".claude" {
+			profilesDir = ""
+		}
+		return p, profilesDir
+	}
 	if name == ".claude" {
 		return "default", ""
 	}

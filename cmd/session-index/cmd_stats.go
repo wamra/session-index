@@ -336,6 +336,9 @@ func cmdDoctor(args []string, out, errw io.Writer) int {
 		doctorPluginBinary(sp, out)
 	}
 	doctorLastIngest(ctx, db, out)
+	if cfg, err := loadConfig(); err == nil {
+		doctorPublish(cfg, out)
+	}
 	if !ok {
 		return 1
 	}

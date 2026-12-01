@@ -48,6 +48,7 @@ func init() {
 		"sweep":           {cmdSweep, "sweep [--root DIR --profile NAME | --all-profiles] [--embed]"},
 		"embed":           {cmdEmbed, "embed [--batch 128] [--max N] [--summarize-budget 45s]"},
 		"search":          {cmdSearch, "search [--] QUERY [--mode auto|vector|fts|hybrid] [--k 10] [--since 7d|24h|YYYY-MM-DD] [--project SUBSTR] [--role user|assistant] [--kind main|subagent|workflow|plan] [--profile NAME] [--per-session N] [--oldest] [--db PATH]... [--json]"},
+		"publish":         {cmdPublish, "publish [--dir DIR] | publish init [--dir DIR] [--import KEYFILE] | publish status"},
 		"open":            {cmdOpen, "open [--project SUBSTR | --session ID] [--sessions 3] [--brief] [--model NAME]"},
 		"show":            {cmdShow, "show [--] SESSION_ID [--around UUID] [--n 20] [--changes] [--find TEXT]"},
 		"files":           {cmdFiles, "files SUBSTRING [--profile NAME] [--limit 200] [--json]"},

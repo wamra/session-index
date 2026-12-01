@@ -29,6 +29,7 @@ type Config struct {
 	// cost with: per model, US dollars per million tokens for input, output,
 	// cache reads and the two cache-write lifetimes.
 	Pricing usage.PricingConfig `json:"pricing"`
+	Publish PublishConfig       `json:"publish"`
 }
 
 // Paths locates the archive and what it reads. An empty value means the default
@@ -40,6 +41,8 @@ type Paths struct {
 	Root      string   `json:"root,omitempty"`       // the transcripts folder, default <claude_dir>/projects
 	KeyDir    string   `json:"key_dir,omitempty"`    // unlocked keys on this machine
 	Peers     []string `json:"peers,omitempty"`      // peer archives to search; empty = discover next to the profile folder
+	Profile   string   `json:"profile,omitempty"`    // this machine's name in the archive; empty = the name of the folder ~/.claude resolves to
+	Publish   string   `json:"publish,omitempty"`    // folder for this machine's published replica, normally a synced one
 }
 
 // SearchConfig holds the search knobs that change no stored data.
@@ -48,6 +51,16 @@ type SearchConfig struct {
 	RRFK           int `json:"rrf_k,omitempty"`            // reciprocal-rank-fusion constant
 	EmbedTimeoutMS int `json:"embed_timeout_ms,omitempty"` // how long a query waits for its embedding before falling back to full text
 	MaxTerms       int `json:"max_terms,omitempty"`        // query terms used for full-text matching
+}
+
+// PublishConfig sets up the read-only replica other machines search: an
+// encrypted, verified copy of the archive written to paths.publish (normally a synced
+// folder) after IdleMinutes without activity, or at the latest MaxHours after
+// the previous one.
+type PublishConfig struct {
+	Enabled     bool `json:"enabled,omitempty"`
+	IdleMinutes int  `json:"idle_minutes,omitempty"` // publish after this long without activity (default 30)
+	MaxHours    int  `json:"max_hours,omitempty"`    // publish at least this often while active (default 24)
 }
 
 // IngestConfig holds the ingest knobs that change no stored data.
@@ -104,6 +117,10 @@ func (c Config) ResolvePaths(home string, getenv func(string) string) Paths {
 	p.DB = pick("SESSION_INDEX_DB", c.Paths.DB, paths.DefaultArchive(home, p.ClaudeDir))
 	p.Root = pick("SESSION_INDEX_ROOT", c.Paths.Root, filepath.Join(p.ClaudeDir, "projects"))
 	p.KeyDir = pick("SESSION_INDEX_KEY_DIR", c.Paths.KeyDir, filepath.Join(home, ".config", "session-index", "keys"))
+	p.Profile = c.Paths.Profile
+	if v := getenv("SESSION_INDEX_PROFILE"); v != "" {
+		p.Profile = v
+	}
 	if v := getenv("SESSION_INDEX_PEERS"); v != "" {
 		for _, e := range filepath.SplitList(v) {
 			if e != "" {
@@ -214,6 +231,8 @@ func (c Config) Resolved() Config {
 		}
 	}
 	def(&c.Search.DefaultK, 10)
+	def(&c.Publish.IdleMinutes, 30)
+	def(&c.Publish.MaxHours, 24)
 	def(&c.Search.RRFK, 60)
 	def(&c.Search.EmbedTimeoutMS, 3000)
 	def(&c.Search.MaxTerms, 24)
@@ -236,7 +255,8 @@ func (c Config) Validate() error {
 		key string
 		v   int
 	}{{"search.default_k", c.Search.DefaultK}, {"search.rrf_k", c.Search.RRFK}, {"search.embed_timeout_ms", c.Search.EmbedTimeoutMS},
-		{"search.max_terms", c.Search.MaxTerms}, {"ingest.backoff_seconds", c.Ingest.BackoffSeconds}} {
+		{"search.max_terms", c.Search.MaxTerms}, {"ingest.backoff_seconds", c.Ingest.BackoffSeconds},
+		{"publish.idle_minutes", c.Publish.IdleMinutes}, {"publish.max_hours", c.Publish.MaxHours}} {
 		if n.v < 0 {
 			return fmt.Errorf("%s must be positive, got %d", n.key, n.v)
 		}
@@ -284,11 +304,12 @@ type out struct {
 	Ingest    IngestConfig `json:"ingest"`
 	// Pricing is shown only when the file sets it; `usage prices` lists the whole table.
 	Pricing *usage.PricingConfig `json:"pricing,omitempty"`
+	Publish PublishConfig        `json:"publish"`
 }
 
 func (c Config) out(comment string) out {
 	e, s := c.Embed, c.Summarize
-	o := out{Comment: comment, Paths: c.Paths, Search: c.Search, Ingest: c.Ingest}
+	o := out{Comment: comment, Paths: c.Paths, Search: c.Search, Ingest: c.Ingest, Publish: c.Publish}
 	if p := c.Pricing; len(p.Models) > 0 || p.USGeoMultiplier != nil || p.WebSearchUSD != nil {
 		o.Pricing = &p
 	}
