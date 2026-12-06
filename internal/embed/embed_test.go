@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,10 @@ func vec(x float32) []float32 {
 func fake(t *testing.T, onReq func(r req, w http.ResponseWriter) bool) *httptest.Server {
 	t.Helper()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
+		if hr.URL.Path == "/api/tags" { // the model list read before any text is sent
+			io.WriteString(w, `{"models":[]}`)
+			return
+		}
 		if hr.URL.Path != "/api/embed" || hr.Method != "POST" {
 			t.Errorf("bad request %s %s", hr.Method, hr.URL.Path)
 		}

@@ -389,9 +389,15 @@ type result struct {
 
 // Run summarizes pending targets until none are left, Max items are done,
 // ctx ends, or the server goes away (provider.ErrDown, after committing
-// what finished). It returns the number of summaries written and parked.
+// what finished). It returns the number of summaries written and parked. A
+// model that would run off this machine (provider.ErrRemoteModel) is refused
+// before anything is sent or counted.
 func Run(ctx context.Context, st *store.Store, c provider.Summarizer, o Opts) (Stats, error) {
 	var stats Stats
+	// a server that cannot be asked fails at the first request instead
+	if err := provider.Verify(ctx, c); errors.Is(err, provider.ErrRemoteModel) {
+		return stats, err
+	}
 	par := o.Parallel
 	if par < 1 {
 		par = 1

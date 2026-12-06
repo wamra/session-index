@@ -71,6 +71,11 @@ func DrainCapped(ctx context.Context, st *store.Store, c provider.Embedder, batc
 	if err := st.DB().QueryRowContext(ctx, `SELECT value FROM meta WHERE key='embedder_fingerprint'`).Scan(&fp); err != nil {
 		return 0, err
 	}
+	// before anything is counted; a server that cannot be asked fails at the
+	// first request instead
+	if err := provider.Verify(ctx, c); errors.Is(err, provider.ErrRemoteModel) {
+		return 0, err
+	}
 	if c.Dims() == 0 { // unknown size: detect it with one probe request
 		if _, err := c.Embed(ctx, []string{"dimension probe"}, ""); err != nil {
 			return 0, err

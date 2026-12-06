@@ -32,6 +32,8 @@ Uninstalling removes the plugin and its stored options. The archive is yours and
 
 Semantic search needs Ollama with `embeddinggemma`, or another provider set in `~/.config/session-index/config.json`. Without one, search falls back to full text.
 
+**No hosted models behind a local server.** Ollama can forward a request to its hosted service, so with provider `ollama`, or `openai` at a local or private address, a model whose tag is `cloud` or ends in `-cloud`, or that the server lists with `remote_model` or `remote_host` (`GET /api/tags`), is refused before any text is sent. `embed`, `summarize`, `open`, `rebuild-derived` and vector search fail with the reason, `doctor` reports it, automatic search warns and uses full text, and archiving carries on. There is no opt-in; to use a hosted model, configure its provider explicitly.
+
 **Installed it the old way?** Run `session-index doctor`. It lists leftovers from earlier routes (a plugin from the old `session-index` marketplace, hooks in `settings.json`, copied skills) and prints the commands that remove them.
 
 ## License

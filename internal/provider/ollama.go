@@ -44,12 +44,18 @@ type OllamaEmbedder struct {
 	docPrefix      string
 	queryPrefix    string
 	dims           dimTracker
+	guard          remoteGuard
 }
 
 func newOllamaEmbedder(c EmbedConfig) *OllamaEmbedder {
 	e := &OllamaEmbedder{BaseURL: c.BaseURL, Model: c.Model, HTTP: newHTTP(), docPrefix: *c.DocPrefix, queryPrefix: *c.QueryPrefix}
 	e.dims.n.Store(int64(c.Dims))
 	return e
+}
+
+// Verify refuses a model that runs off this machine, without sending any text.
+func (e *OllamaEmbedder) Verify(ctx context.Context) error {
+	return e.guard.check(ctx, e.HTTP, Ollama, e.BaseURL, "", e.Model)
 }
 
 func (e *OllamaEmbedder) DocPrefix() string   { return e.docPrefix }
@@ -66,6 +72,9 @@ func (e *OllamaEmbedder) Query(ctx context.Context, q string) ([]float32, error)
 
 // Embed embeds texts, each capped to 2000 runes before prefix is prepended.
 func (e *OllamaEmbedder) Embed(ctx context.Context, texts []string, prefix string) ([][]float32, error) {
+	if err := e.Verify(ctx); err != nil {
+		return nil, err
+	}
 	body, _ := json.Marshal(map[string]any{"model": e.Model, "input": capAll(texts, prefix), "truncate": true, "keep_alive": "15m"})
 	resp, err := request(ctx, e.HTTP, http.MethodPost, e.BaseURL+"/api/embed", "", body)
 	if err != nil {
@@ -98,7 +107,12 @@ func (e *OllamaEmbedder) Health(ctx context.Context) error {
 	return ollamaHealth(ctx, e.HTTP, e.BaseURL, e.Model)
 }
 
+// ollamaHealth refuses a model that runs off this machine, and otherwise wants
+// a local entry of the list to match it.
 func ollamaHealth(ctx context.Context, hc *http.Client, base, model string) error {
+	if err := CheckModelName(Ollama, base, model); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	resp, err := request(ctx, hc, http.MethodGet, base+"/api/tags", "", nil)
@@ -109,18 +123,18 @@ func ollamaHealth(ctx context.Context, hc *http.Client, base, model string) erro
 	if err := statusError(resp); err != nil {
 		return err
 	}
-	var body struct {
-		Models []struct {
-			Name  string `json:"name"`
-			Model string `json:"model"`
-		} `json:"models"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+	models, err := decodeTags(resp.Body)
+	if err != nil {
 		return fmt.Errorf("%w: decode: %v", ErrMalformed, err)
 	}
+	if err := remoteEntry(models, model); err != nil {
+		return err
+	}
 	var names []string
-	for _, m := range body.Models {
-		names = append(names, m.Name, m.Model)
+	for _, m := range models {
+		if !m.remote() {
+			names = append(names, m.Name, m.Model)
+		}
 	}
 	if !listed(names, model) {
 		return fmt.Errorf("model %s not listed at %s", model, base)
@@ -133,6 +147,12 @@ type OllamaSummarizer struct {
 	BaseURL, Model string
 	Temperature    float64
 	HTTP           *http.Client
+	guard          remoteGuard
+}
+
+// Verify refuses a model that runs off this machine, without sending any text.
+func (s *OllamaSummarizer) Verify(ctx context.Context) error {
+	return s.guard.check(ctx, s.HTTP, Ollama, s.BaseURL, "", s.Model)
 }
 
 func newOllamaSummarizer(c SummarizeConfig) *OllamaSummarizer {
@@ -147,6 +167,9 @@ func (s *OllamaSummarizer) Fingerprint() string { return Ollama + ":" + s.Model 
 func (s *OllamaSummarizer) Summarize(ctx context.Context, system, user string, maxTokens int) (string, error) {
 	if maxTokens <= 0 {
 		maxTokens = DefaultMaxTokens
+	}
+	if err := s.Verify(ctx); err != nil {
+		return "", err
 	}
 	body, _ := json.Marshal(map[string]any{
 		"model":      s.Model,

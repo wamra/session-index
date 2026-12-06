@@ -10,6 +10,7 @@ import (
 
 	"github.com/wamra/session-index/internal/embed"
 	"github.com/wamra/session-index/internal/ingest"
+	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/summarize"
 )
 
@@ -34,6 +35,11 @@ func cmdRebuildDerived(args []string, out, errw io.Writer) int {
 	}
 	emb, err := newEmbedder(cfg, nil)
 	if err != nil {
+		fmt.Fprintf(errw, "rebuild-derived: %v\n", err)
+		return 1
+	}
+	// refuse before the derived tables are emptied for a model that cannot refill them
+	if err := provider.Verify(ctx, emb); errors.Is(err, provider.ErrRemoteModel) {
 		fmt.Fprintf(errw, "rebuild-derived: %v\n", err)
 		return 1
 	}

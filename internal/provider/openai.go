@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -38,12 +39,19 @@ type OpenAIEmbedder struct {
 	HTTP                      *http.Client
 	docPrefix, queryPrefix    string
 	dims                      dimTracker
+	guard                     remoteGuard
 }
 
 func newOpenAIEmbedder(c EmbedConfig) *OpenAIEmbedder {
 	e := &OpenAIEmbedder{BaseURL: openAIBase(c.BaseURL), Model: c.Model, APIKeyEnv: c.APIKeyEnv, HTTP: newHTTP(), docPrefix: *c.DocPrefix, queryPrefix: *c.QueryPrefix}
 	e.dims.n.Store(int64(c.Dims))
 	return e
+}
+
+// Verify refuses a model that a local server runs off this machine, without
+// sending any text.
+func (e *OpenAIEmbedder) Verify(ctx context.Context) error {
+	return e.guard.check(ctx, e.HTTP, OpenAI, e.BaseURL, apiKey(e.APIKeyEnv), e.Model)
 }
 
 func (e *OpenAIEmbedder) DocPrefix() string   { return e.docPrefix }
@@ -60,6 +68,9 @@ func (e *OpenAIEmbedder) Query(ctx context.Context, q string) ([]float32, error)
 
 // Embed embeds texts (capped to 2000 runes before the prefix is prepended).
 func (e *OpenAIEmbedder) Embed(ctx context.Context, texts []string, prefix string) ([][]float32, error) {
+	if err := e.Verify(ctx); err != nil {
+		return nil, err
+	}
 	body, _ := json.Marshal(map[string]any{"model": e.Model, "input": capAll(texts, prefix)})
 	resp, err := requestRetry(ctx, e.HTTP, http.MethodPost, e.BaseURL+"/v1/embeddings", bearer(apiKey(e.APIKeyEnv)), body)
 	if err != nil {
@@ -99,6 +110,9 @@ func (e *OpenAIEmbedder) Embed(ctx context.Context, texts []string, prefix strin
 }
 
 func (e *OpenAIEmbedder) Health(ctx context.Context) error {
+	if err := e.Verify(ctx); errors.Is(err, ErrRemoteModel) {
+		return err
+	}
 	return openAIHealth(ctx, e.HTTP, e.BaseURL, e.APIKeyEnv, e.Model, func(ctx context.Context) error {
 		_, err := e.Embed(ctx, []string{"health probe"}, "")
 		return err
@@ -148,6 +162,13 @@ type OpenAISummarizer struct {
 	BaseURL, Model, APIKeyEnv string
 	Temperature               float64
 	HTTP                      *http.Client
+	guard                     remoteGuard
+}
+
+// Verify refuses a model that a local server runs off this machine, without
+// sending any text.
+func (s *OpenAISummarizer) Verify(ctx context.Context) error {
+	return s.guard.check(ctx, s.HTTP, OpenAI, s.BaseURL, apiKey(s.APIKeyEnv), s.Model)
 }
 
 func newOpenAISummarizer(c SummarizeConfig) *OpenAISummarizer {
@@ -162,6 +183,9 @@ func (s *OpenAISummarizer) Fingerprint() string { return OpenAI + ":" + s.Model 
 func (s *OpenAISummarizer) Summarize(ctx context.Context, system, user string, maxTokens int) (string, error) {
 	if maxTokens <= 0 {
 		maxTokens = DefaultMaxTokens
+	}
+	if err := s.Verify(ctx); err != nil {
+		return "", err
 	}
 	body, _ := json.Marshal(map[string]any{
 		"model":       s.Model,
@@ -200,6 +224,9 @@ func (s *OpenAISummarizer) Summarize(ctx context.Context, system, user string, m
 }
 
 func (s *OpenAISummarizer) Health(ctx context.Context) error {
+	if err := s.Verify(ctx); errors.Is(err, ErrRemoteModel) {
+		return err
+	}
 	return openAIHealth(ctx, s.HTTP, s.BaseURL, s.APIKeyEnv, s.Model, func(ctx context.Context) error {
 		_, err := s.Summarize(ctx, "Reply with one word.", "ping", 1)
 		return err

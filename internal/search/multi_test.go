@@ -296,7 +296,9 @@ func TestProfilePassesEmbedQueryOnce(t *testing.T) {
 	}
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
+		if r.URL.Path == "/api/embed" { // not the model list read before it
+			calls.Add(1)
+		}
 		json.NewEncoder(w).Encode(map[string]any{"embeddings": [][]float32{vec(0)}})
 	}))
 	defer srv.Close()

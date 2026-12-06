@@ -200,6 +200,9 @@ func doctorProviders(ctx context.Context, st *store.Store, fp string, out io.Wri
 		fmt.Fprintf(out, "embedder fingerprint: MISMATCH stored=%q expected=%q (run rebuild-derived)\n", fp, emb.Fingerprint())
 	}
 	switch err := emb.Health(ctx); {
+	case errors.Is(err, provider.ErrRemoteModel):
+		ok = false
+		fmt.Fprintf(out, "embed health: FAILED: %v\n", err)
 	case errors.Is(err, provider.ErrAuth):
 		ok = false
 		fmt.Fprintf(out, "embed health: FAILED: %s\n", authLine(err, ec.Provider, ec.BaseURL, ec.APIKeyEnv))
@@ -213,6 +216,11 @@ func doctorProviders(ctx context.Context, st *store.Store, fp string, out io.Wri
 	fmt.Fprintf(out, "summarize api key env: %s\n", provider.KeyState(sc.APIKeyEnv))
 	doctorUsage(ctx, st, cfg, out)
 	switch err := sum.Health(ctx); {
+	case errors.Is(err, provider.ErrRemoteModel):
+		if *sc.Enabled {
+			ok = false
+		}
+		fmt.Fprintf(out, "summarize health: FAILED: %v\n", err)
 	case errors.Is(err, provider.ErrAuth):
 		if *sc.Enabled {
 			ok = false

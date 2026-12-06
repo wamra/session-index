@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -171,6 +172,11 @@ func openRun(ctx context.Context, st *store.Store, sum provider.Summarizer, sc p
 	system := openSystem
 	if brief {
 		system = briefSystem
+	}
+	// a refused model ends the run before anything is read for it or counted
+	if err := provider.Verify(ctx, sum); errors.Is(err, provider.ErrRemoteModel) {
+		fmt.Fprintf(errw, "open: %v\n", err)
+		return 1
 	}
 	maxPerDay, _ := sc.DailyCap()
 	code := 0

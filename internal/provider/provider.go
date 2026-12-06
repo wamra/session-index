@@ -132,7 +132,7 @@ func AuthCode(err error) int {
 
 // IsSystemic reports whether err must stop a drain instead of being bisected.
 func IsSystemic(err error) bool {
-	return errors.Is(err, ErrDown) || errors.Is(err, ErrAuth) || (errors.Is(err, ErrBroken) && !errors.Is(err, ErrMalformed))
+	return errors.Is(err, ErrDown) || errors.Is(err, ErrAuth) || errors.Is(err, ErrRemoteModel) || (errors.Is(err, ErrBroken) && !errors.Is(err, ErrMalformed))
 }
 
 // MaxChunk caps embedded text (runes) before the prefix is prepended.

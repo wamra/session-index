@@ -290,6 +290,9 @@ func Run(ctx context.Context, st *store.Store, emb provider.Embedder, q string, 
 	defer closeAll()
 
 	qv := &queryVec{emb: emb, q: q}
+	if o.Mode == "" || o.Mode == "auto" {
+		qv.warn = o.warn // the other modes return the error
+	}
 	hits, route, err := runPool(ctx, srcs, qv, q, o, f, n, k)
 	if err != nil || o.Profile == "" {
 		return hits, route, err
@@ -327,6 +330,7 @@ type queryVec struct {
 	v     []float32
 	err   error
 	exact bool // an exact-scan leg ran (its pool still grows past maxVecK)
+	warn  func(string, ...any)
 }
 
 func (c *queryVec) get(ctx context.Context) ([]float32, error) {
@@ -341,6 +345,9 @@ func (c *queryVec) get(ctx context.Context) ([]float32, error) {
 	ectx, cancel := context.WithTimeout(ctx, embedTimeout)
 	defer cancel()
 	c.v, c.err = provider.Query(ectx, c.emb, c.q)
+	if c.warn != nil && errors.Is(c.err, provider.ErrRemoteModel) {
+		c.warn("%v; using full-text search", c.err)
+	}
 	return c.v, c.err
 }
 
@@ -426,8 +433,10 @@ func runPool(ctx context.Context, srcs []*source, qv *queryVec, q string, o Opts
 	return hits, route, err
 }
 
+// isDown reports whether err leaves search without an embedder: the full-text
+// legs still answer.
 func isDown(err error) bool {
-	return errors.Is(err, provider.ErrDown) || errors.Is(err, context.DeadlineExceeded)
+	return errors.Is(err, provider.ErrDown) || errors.Is(err, provider.ErrRemoteModel) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // vecLeg is a standalone KNN over chunk_vec (never joined); filters run

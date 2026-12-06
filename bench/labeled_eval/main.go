@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/wamra/session-index/internal/embed"
+	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/search"
 	"github.com/wamra/session-index/internal/store"
 )
@@ -90,6 +92,11 @@ func main() {
 	defer st.Close()
 	emb := embed.NewClient(*url, *model)
 	ctx := context.Background()
+	// without this a refused model would silently measure full text only
+	if err := provider.Verify(ctx, emb); errors.Is(err, provider.ErrRemoteModel) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 
 	started := map[string]string{}
 	if *before != "" {

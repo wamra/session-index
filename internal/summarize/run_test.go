@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -45,8 +46,20 @@ func fixture(t *testing.T) (*store.Store, string) {
 	return st, root
 }
 
+// localList answers the model list a driver reads before it sends text.
+func localList(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path != "/api/tags" {
+		return false
+	}
+	io.WriteString(w, `{"models":[]}`)
+	return true
+}
+
 func fake(t *testing.T, status int, calls *int32) *Client {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if localList(w, r) {
+			return
+		}
 		atomic.AddInt32(calls, 1)
 		var req struct {
 			Model    string              `json:"model"`
@@ -261,6 +274,9 @@ func TestTimeoutsAreNeverParkedAndStopTheRunAfterFive(t *testing.T) {
 	st := manyToolOutputs(t, 6)
 	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if localList(w, r) {
+			return
+		}
 		atomic.AddInt32(&calls, 1)
 		select {
 		case <-r.Context().Done():
@@ -397,5 +413,46 @@ func TestUsageCountsDispatchedItemsEvenWhenProviderIsDown(t *testing.T) {
 	}
 	if c, _ := Count(context.Background(), st.DB()); c.Done != 0 || c.Failed != 0 {
 		t.Fatalf("down items must stay pending: %+v", c)
+	}
+}
+
+// A model list that stalls, before or after its headers, ends the run as an
+// unreachable server: the request timeout must not read as the run's own
+// deadline, which would leave the items pending and send the run round again.
+func TestStalledModelListStopsTheRun(t *testing.T) {
+	for name, headers := range map[string]bool{"no answer": false, "half an answer": true} {
+		t.Run(name, func(t *testing.T) {
+			st := manyToolOutputs(t, 12)
+			release := make(chan struct{})
+			var sent atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/tags" {
+					sent.Add(1)
+					return
+				}
+				if headers {
+					io.WriteString(w, `{"models":`)
+					w.(http.Flusher).Flush()
+				}
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+			}))
+			t.Cleanup(srv.Close)
+			t.Cleanup(func() { close(release) })
+			c := NewClient(srv.URL, DefaultModel)
+			c.HTTP.Timeout = 40 * time.Millisecond
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err := Run(ctx, st, c, Opts{Kinds: []string{KindTool}})
+			if ctx.Err() != nil || !Down(err) {
+				t.Fatalf("run ended with %v (bound hit: %v)", err, ctx.Err() != nil)
+			}
+			used, uerr := store.UsageToday(context.Background(), st.DB(), store.UsageSummarize, time.Now())
+			if uerr != nil || used > 6 || sent.Load() != 0 { // one batch at most
+				t.Fatalf("counted %d, sent %d, %v", used, sent.Load(), uerr)
+			}
+		})
 	}
 }
