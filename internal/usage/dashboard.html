@@ -56,6 +56,10 @@ h2 { font-size: 15px; margin: 0 0 2px; font-weight: 650; }
 .grid2 .card { margin: 0; }
 .grid2 { margin-bottom: 16px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink2); margin: 6px 0 8px; }
+.legend span { cursor: pointer; user-select: none; }
+.legend span.off { opacity: .4; text-decoration: line-through; }
+.chartctl { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 8px 0 4px; }
+.chartctl > div { display: flex; flex-wrap: wrap; align-items: center; max-width: 100%; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 svg { display: block; width: 100%; height: auto; overflow: visible; }
 svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -85,13 +89,19 @@ tr:last-child td { border-bottom: 0; }
   <p class="note" id="note"></p>
   <div class="controls">
     <div><span class="lbl">Range</span><span class="seg" id="range"></span></div>
-    <div><span class="lbl">Chart shows</span><span class="seg" id="metric"></span></div>
+    <div><span class="lbl">Measure</span><span class="seg" id="metric"></span></div>
   </div>
   <div class="tiles" id="tiles"></div>
   <div class="card">
     <h2 id="chartTitle"></h2>
+    <div class="chartctl">
+      <div><span class="lbl">Split by</span><span class="seg" id="split"></span></div>
+      <div><span class="lbl">Per</span><span class="seg" id="bucket"></span></div>
+      <div><span class="lbl">Show as</span><span class="seg" id="mode"></span></div>
+    </div>
     <div class="legend" id="legend"></div>
     <div id="chart"></div>
+    <div class="scroll" id="pivot"></div>
   </div>
   <div class="grid2">
     <div class="card"><h2>Cache hit rate over time</h2><p class="sub">Share of prompt tokens served from cache. Higher is cheaper.</p><div id="hit"></div></div>
@@ -117,9 +127,30 @@ const METRICS = [
   {id: "req", label: "Requests", fmt: num, of: c => c[4]},
 ];
 const RANGES = [{id: 7, label: "7 days"}, {id: 30, label: "30 days"}, {id: 90, label: "90 days"}, {id: 0, label: "All"}];
-let range = 0, metric = "cost";
-try { range = +(localStorage.getItem("usage.range") ?? 0); metric = localStorage.getItem("usage.metric") || "cost"; } catch (e) {}
+// The chart's pivot: what the bars are split by. key gives a cube row's series name.
+const DIMS = [
+  {id: "family", label: "Model family", key: c => fam(c[1])},
+  {id: "model", label: "Model", key: c => D.models[c[1]]},
+  {id: "agent", label: "Agent", key: c => D.agents[c[2]]},
+  {id: "effort", label: "Effort", key: c => D.efforts[c[3]]},
+  {id: "project", label: "Project", key: c => shortProject(D.projects[c[12]])},
+  {id: "profile", label: "Machine", key: c => D.profiles[c[13]] || "-"},
+  {id: "none", label: "No split", key: () => "Total"},
+].filter(d => (d.id !== "project" || D && D.projects) && (d.id !== "profile" || D && D.profiles));
+const BUCKETS = [{id: "auto", label: "Auto"}, {id: "day", label: "Day"}, {id: "week", label: "Week"}, {id: "month", label: "Month"}];
+const MODES = [{id: "stack", label: "Amount"}, {id: "share", label: "Share %"}, {id: "cum", label: "Running total"}];
+const PALETTE = ["var(--s-Fable)", "var(--s-Opus)", "var(--s-Sonnet)", "var(--s-Haiku)", "var(--s-Local)", "var(--s-Other)"];
+let range = 0, metric = "cost", split = "family", bucket = "auto", mode = "stack";
+const hidden = new Set();
+try {
+  range = +(localStorage.getItem("usage.range") ?? 0); metric = localStorage.getItem("usage.metric") || "cost";
+  split = localStorage.getItem("usage.split") || "family"; bucket = localStorage.getItem("usage.bucket") || "auto";
+  mode = localStorage.getItem("usage.mode") || "stack";
+} catch (e) {}
 if (!METRICS.some(m => m.id === metric)) metric = "cost";
+if (!DIMS.some(d => d.id === split)) split = "family";
+if (!BUCKETS.some(b => b.id === bucket)) bucket = "auto";
+if (!MODES.some(m => m.id === mode)) mode = "stack";
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])); }
 function num(n) { return Math.round(n).toLocaleString("en-US"); }
@@ -149,6 +180,9 @@ function fmtDay(s) { return dayDate(s).toLocaleDateString("en-US", {month: "shor
 function addDays(s, n) { const d = dayDate(s); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function fam(model) { return D.families[model] || "Other"; }
 function swatch(f) { return `<i class="dot" style="background:var(--s-${f})"></i>`; }
+function swatchC(color) { return `<i class="dot" style="background:${color}"></i>`; }
+function nextMonth(s) { const [y, m] = s.split("-").map(Number); return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`; }
+function fmtMonth(s) { return dayDate(s).toLocaleDateString("en-US", {month: "short", year: "numeric"}); }
 
 function seg(el, items, cur, on) {
   el.innerHTML = items.map(i => `<button type="button" data-id="${i.id}" aria-pressed="${String(i.id) === String(cur)}">${esc(i.label)}</button>`).join("");
@@ -179,7 +213,7 @@ function render() {
   const lo = days.findIndex(d => d >= from);
   const cube = D.cube.filter(c => c[0] >= lo);
   const span = Math.round((dayDate(last) - dayDate(days[lo])) / 864e5) + 1;
-  const weekly = span > 100;
+  const bk = bucket === "auto" ? (span > 100 ? "week" : "day") : bucket;
   const M = METRICS.find(m => m.id === metric);
 
   // totals
@@ -203,25 +237,66 @@ function render() {
   ].map(t => `<div class="tile"><div class="k">${t[0]}</div><div class="v">${t[1]}</div><div class="d">${t[2]}</div></div>`).join("");
 
   // time buckets
-  const bucketOf = d => {
-    if (!weekly) return d;
-    const dt = dayDate(d); return addDays(d, -((dt.getDay() + 6) % 7));
-  };
+  const bucketOf = d => bk === "day" ? d : bk === "week" ? addDays(d, -((dayDate(d).getDay() + 6) % 7)) : d.slice(0, 7) + "-01";
+  const nextKey = d => bk === "day" ? addDays(d, 1) : bk === "week" ? addDays(d, 7) : nextMonth(d);
+  const lab = bk === "month" ? fmtMonth : fmtDay;
+  const tipLab = k => bk === "week" ? "Week of " + fmtDay(k) : lab(k);
   const keys = [];
-  for (let d = bucketOf(days[lo]); d <= last; d = addDays(d, weekly ? 7 : 1)) keys.push(d);
+  for (let d = bucketOf(days[lo]); d <= last; d = nextKey(d)) keys.push(d);
   const kIdx = new Map(keys.map((k, i) => [k, i]));
-  const stack = keys.map(() => Object.fromEntries(FAMILIES.map(f => [f, 0])));
+
+  // series: the chosen split, largest first; past six, the rest are one grey series
+  const DIM = DIMS.find(d => d.id === split);
+  const full = new Map();
+  for (const c of cube) {
+    const k = DIM.key(c);
+    let r = full.get(k); if (!r) full.set(k, r = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    for (let i = 4; i < 12; i++) r[i] += c[i];
+  }
+  let names = split === "family" ? FAMILIES.filter(f => full.has(f) && M.of(full.get(f)) > 0)
+    : [...full].filter(e => M.of(e[1]) > 0).sort((a, b) => M.of(b[1]) - M.of(a[1])).map(e => e[0]);
+  const TOP = PALETTE.length;
+  const restN = split === "family" ? 0 : Math.max(0, names.length - TOP);
+  const series = names.slice(0, restN ? TOP : names.length).map((n, i) => ({name: n, color: split === "family" ? `var(--s-${n})` : PALETTE[i]}));
+  if (restN) series.push({name: `Other (${restN} more)`, color: "var(--muted)"});
+  const sIdx = new Map(series.map((s, i) => [s.name, i]));
+  const restIdx = restN ? series.length - 1 : -1;
+  const vals = keys.map(() => series.map(() => 0));
   const hit = keys.map(() => [0, 0]);
   for (const c of cube) {
     const i = kIdx.get(bucketOf(days[c[0]]));
-    stack[i][fam(c[1])] += M.of(c);
+    const j = sIdx.has(DIM.key(c)) ? sIdx.get(DIM.key(c)) : restIdx;
+    if (j >= 0) vals[i][j] += M.of(c);
     hit[i][0] += c[7]; hit[i][1] += c[5] + c[7] + c[8] + c[9];
   }
-  const used = FAMILIES.filter(f => stack.some(s => s[f] > 0));
-  document.getElementById("chartTitle").textContent = `${M.label} ${weekly ? "per week" : "per day"}, by model family`;
-  document.getElementById("legend").innerHTML = used.map(f => `<span><i style="background:var(--s-${f})"></i>${f}</span>`).join("");
-  drawBars(document.getElementById("chart"), keys, stack, used, M, weekly);
-  drawLine(document.getElementById("hit"), keys, hit.map(h => h[1] ? h[0] / h[1] : null), weekly);
+  for (const n of [...hidden]) if (!sIdx.has(n)) hidden.delete(n);
+  const shown = series.map((s, j) => ({...s, j})).filter(s => !hidden.has(s.name));
+  let fmt = M.fmt, fixedMax = 0;
+  if (mode === "share") {
+    for (const v of vals) { const t = shown.reduce((a, s) => a + v[s.j], 0); for (const s of shown) v[s.j] = t ? v[s.j] / t : 0; }
+    fmt = pct; fixedMax = 1;
+  } else if (mode === "cum") {
+    for (let i = 1; i < vals.length; i++) for (const s of shown) vals[i][s.j] += vals[i - 1][s.j];
+  }
+  const modeLabel = mode === "share" ? "share of " + M.label.toLowerCase() : mode === "cum" ? "running total of " + M.label.toLowerCase() : M.label;
+  document.getElementById("chartTitle").textContent = modeLabel.charAt(0).toUpperCase() + modeLabel.slice(1) + ` per ${bk}` + (split === "none" ? "" : `, by ${DIM.label.toLowerCase()}`);
+  const legend = document.getElementById("legend");
+  legend.innerHTML = split === "none" ? "" : series.map(s => `<span data-n="${esc(s.name)}" class="${hidden.has(s.name) ? "off" : ""}" title="Click to hide or show"><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("");
+  legend.onclick = e => { const t = e.target.closest("span[data-n]"); if (!t) return; const n = t.dataset.n; hidden.has(n) ? hidden.delete(n) : hidden.add(n); render(); };
+  drawBars(document.getElementById("chart"), keys, vals, shown, fmt, fixedMax, lab, tipLab, modeLabel);
+  drawLine(document.getElementById("hit"), keys, hit.map(h => h[1] ? h[0] / h[1] : null), lab, tipLab);
+
+  // the same split as a table, every metric at once
+  const prows = [...full].sort((a, b) => M.of(b[1]) - M.of(a[1]) || b[1][11] - a[1][11]).slice(0, 30);
+  document.getElementById("pivot").innerHTML = split === "none" ? "" :
+    `<table style="margin-top:12px"><thead><tr><th>${esc(DIM.label)}</th><th>Est. cost</th><th>Share</th><th>Requests</th><th>Output</th><th>Uncached input</th>` +
+    `<th>Cache reads</th><th>Cache writes</th><th>Cache hit</th><th>$ / request</th></tr></thead><tbody>` +
+    prows.map(([n, r]) => {
+      const p = r[5] + r[7] + r[8] + r[9];
+      const sc = sIdx.has(n) ? series[sIdx.get(n)].color : "var(--muted)";
+      return `<tr><td class="wrap">${swatchC(sc)}${esc(n)}</td><td>${usd(r[11])}</td><td>${pct(T[11] ? r[11] / T[11] : 0)}</td><td>${num(r[4])}</td><td>${tok(r[6])}</td>` +
+        `<td>${tok(r[5])}</td><td>${tok(r[7])}</td><td>${tok(r[8] + r[9])}</td><td>${p ? pct(r[7] / p) : "-"}</td><td>${r[4] ? usd(r[11] / r[4]) : "-"}</td></tr>`;
+    }).join("") + `</tbody></table>` + (full.size > 30 ? `<p class="sub">Showing the top 30 of ${full.size}.</p>` : "");
 
   // by model
   const byModel = new Map();
@@ -293,7 +368,7 @@ function render() {
       `<td>${pct(T[11] ? q[2] / T[11] : 0)}</td><td>${num(q[3])}</td><td>${num(q[0])}</td></tr>`).join("") + `</tbody></table>`;
 }
 
-function axis(W, H, m, max, fmt, keys, weekly) {
+function axis(W, H, m, max, fmt, keys, lab) {
   const ih = H - m.t - m.b, iw = W - m.l - m.r;
   let s = "";
   for (let i = 0; i <= 4; i++) {
@@ -304,30 +379,31 @@ function axis(W, H, m, max, fmt, keys, weekly) {
   const step = Math.max(1, Math.ceil(keys.length / 9));
   for (let i = 0; i < keys.length; i += step) {
     const x = m.l + iw * (i + 0.5) / keys.length;
-    s += `<text x="${x}" y="${H - 8}" text-anchor="middle">${fmtDay(keys[i])}</text>`;
+    s += `<text x="${x}" y="${H - 8}" text-anchor="middle">${lab(keys[i])}</text>`;
   }
   return s;
 }
 
-function drawBars(el, keys, stack, used, M, weekly) {
+// vals[i][j] is bucket i, series j; shown lists the series to draw, bottom first.
+function drawBars(el, keys, vals, shown, fmt, fixedMax, lab, tipLab, what) {
   const W = 1120, H = 320, m = {l: 56, r: 8, t: 10, b: 28};
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const max = niceMax(Math.max(...stack.map(s => used.reduce((a, f) => a + s[f], 0)), 0));
+  const max = fixedMax || niceMax(Math.max(...vals.map(v => shown.reduce((a, s) => a + v[s.j], 0)), 0));
   const slot = iw / keys.length, bw = Math.max(1, Math.min(28, slot - 2)), gap = slot >= 6 ? 2 : 0;
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(M.label)} over time by model family">` + axis(W, H, m, max, M.fmt, keys, weekly);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(what)} over time">` + axis(W, H, m, max, fmt, keys, lab);
   keys.forEach((k, i) => {
     const x = m.l + slot * i + (slot - bw) / 2;
     let y = m.t + ih;
-    const segs = used.filter(f => stack[i][f] > 0);
-    segs.forEach((f, j) => {
-      const h = ih * stack[i][f] / max;
+    const segs = shown.filter(sr => vals[i][sr.j] > 0);
+    segs.forEach((sr, j) => {
+      const h = ih * vals[i][sr.j] / max;
       const hh = Math.max(0, h - (j < segs.length - 1 ? gap : 0));
       y -= h;
       const r = j === segs.length - 1 ? Math.min(4, bw / 2, hh) : 0;
       const yy = y + (h - hh);
       s += r > 0
-        ? `<path d="M${x},${yy + hh}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + bw - r}Q${x + bw},${yy} ${x + bw},${yy + r}V${yy + hh}Z" fill="var(--s-${f})"/>`
-        : `<rect x="${x}" y="${yy}" width="${bw}" height="${hh}" fill="var(--s-${f})"/>`;
+        ? `<path d="M${x},${yy + hh}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + bw - r}Q${x + bw},${yy} ${x + bw},${yy + r}V${yy + hh}Z" fill="${sr.color}"/>`
+        : `<rect x="${x}" y="${yy}" width="${bw}" height="${hh}" fill="${sr.color}"/>`;
     });
     s += `<rect class="hit" data-i="${i}" x="${m.l + slot * i}" y="${m.t}" width="${slot}" height="${ih}" fill="transparent"/>`;
   });
@@ -335,19 +411,19 @@ function drawBars(el, keys, stack, used, M, weekly) {
   const svg = el.firstChild;
   svg.onmousemove = e => {
     const t = e.target.closest(".hit"); if (!t) return hideTip();
-    const i = +t.dataset.i, tot = used.reduce((a, f) => a + stack[i][f], 0);
-    showTip(e, `<b>${weekly ? "Week of " : ""}${fmtDay(keys[i])}</b>` + used.filter(f => stack[i][f] > 0).slice().reverse()
-      .map(f => `<div><span>${swatch(f)}${f}</span><span>${M.fmt(stack[i][f])}</span></div>`).join("") +
-      `<div><span class="dim">Total</span><span>${M.fmt(tot)}</span></div>`);
+    const i = +t.dataset.i, tot = shown.reduce((a, sr) => a + vals[i][sr.j], 0);
+    showTip(e, `<b>${tipLab(keys[i])}</b>` + shown.filter(sr => vals[i][sr.j] > 0).slice().reverse()
+      .map(sr => `<div><span>${swatchC(sr.color)}${esc(sr.name)}</span><span>${fmt(vals[i][sr.j])}</span></div>`).join("") +
+      (fixedMax ? "" : `<div><span class="dim">Total</span><span>${fmt(tot)}</span></div>`));
   };
   svg.onmouseleave = hideTip;
 }
 
-function drawLine(el, keys, vals, weekly) {
+function drawLine(el, keys, vals, lab, tipLab) {
   const W = 560, H = 220, m = {l: 44, r: 8, t: 10, b: 28};
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
   const X = i => m.l + iw * (i + 0.5) / keys.length, Y = v => m.t + ih - ih * v;
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cache hit rate over time">` + axis(W, H, m, 1, pct, keys, weekly);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cache hit rate over time">` + axis(W, H, m, 1, pct, keys, lab);
   let d = "", pen = false;
   vals.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? "L" : "M") + X(i).toFixed(1) + "," + Y(v).toFixed(1); pen = true; });
   s += `<path d="${d}" fill="none" stroke="var(--seq)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
@@ -361,7 +437,7 @@ function drawLine(el, keys, vals, weekly) {
     const i = +t.dataset.i;
     if (vals[i] == null) { hl.style.display = "none"; return hideTip(); }
     hl.setAttribute("cx", X(i)); hl.setAttribute("cy", Y(vals[i])); hl.style.display = "";
-    showTip(e, `<b>${weekly ? "Week of " : ""}${fmtDay(keys[i])}</b><div><span>Cache hit rate</span><span>${pct(vals[i])}</span></div>`);
+    showTip(e, `<b>${tipLab(keys[i])}</b><div><span>Cache hit rate</span><span>${pct(vals[i])}</span></div>`);
   };
   svg.onmouseleave = () => { hl.style.display = "none"; hideTip(); };
 }
@@ -369,6 +445,10 @@ function drawLine(el, keys, vals, weekly) {
 function boot() {
   seg(document.getElementById("range"), RANGES, range, id => { range = +id; try { localStorage.setItem("usage.range", range); } catch (e) {} boot(); });
   seg(document.getElementById("metric"), METRICS, metric, id => { metric = id; try { localStorage.setItem("usage.metric", metric); } catch (e) {} boot(); });
+  const keep = (k, v) => { try { localStorage.setItem("usage." + k, v); } catch (e) {} };
+  seg(document.getElementById("split"), DIMS, split, id => { split = id; hidden.clear(); keep("split", id); boot(); });
+  seg(document.getElementById("bucket"), BUCKETS, bucket, id => { bucket = id; keep("bucket", id); boot(); });
+  seg(document.getElementById("mode"), MODES, mode, id => { mode = id; keep("mode", id); boot(); });
   render();
 }
 if (D) boot();

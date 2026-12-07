@@ -13,7 +13,7 @@ session-index usage dashboard --since 90d --project myapp --out /tmp/usage-myapp
 
 The command prints the absolute path of the file it wrote. It accepts the same filters as `session-index usage` (`--since`, `--until`, `--project`, `--model`, `--session`, `--agent`, `--kind`, `--profile`).
 
-The page works offline, follows the system light or dark theme, and has a range switch (7, 30, 90 days, all) and a metric switch (estimated cost, output tokens, cache reads, cache writes, uncached input, requests). Long ranges are shown per week.
+The page works offline, follows the system light or dark theme, and has a range switch (7, 30, 90 days, all) and a metric switch (estimated cost, output tokens, cache reads, cache writes, uncached input, requests). The main chart has three more switches: split by (model family, model, agent, effort, project, machine, or no split), per (day, week, month; auto picks week on long ranges) and show as (amount, share %, running total). A click on a legend entry hides or shows that series, and the table under the chart lists the same split with every measure.
 
 ## Rules
 

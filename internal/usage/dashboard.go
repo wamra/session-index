@@ -23,7 +23,8 @@ type dashSession struct {
 
 // dashData is the payload the page aggregates in the browser. Cube rows are
 // [day, model, agent, effort, requests, input, output, cacheRead, write5m,
-// write1h, thinking, cost] with the first four as indexes into the name lists;
+// write1h, thinking, cost, project, profile] with the first four and the last
+// two as indexes into the name lists;
 // SessionCube rows are [day, session, requests, output, cost].
 type dashData struct {
 	Generated     string        `json:"generated"`
@@ -35,6 +36,8 @@ type dashData struct {
 	Families      []string      `json:"families"` // parallel to Models
 	Agents        []string      `json:"agents"`
 	Efforts       []string      `json:"efforts"`
+	Projects      []string      `json:"projects"`
+	Profiles      []string      `json:"profiles"`
 	Cube          [][]float64   `json:"cube"`
 	Sessions      []dashSession `json:"sessions"`
 	SessionCube   [][]float64   `json:"session_cube"`
@@ -77,8 +80,8 @@ func Dashboard(recs []Rec, now time.Time) ([]byte, error) {
 	for i, day := range d.Days {
 		dayIdx[day] = i
 	}
-	var models, agents, efforts, sessions interner
-	type ck struct{ day, model, agent, effort int }
+	var models, agents, efforts, projects, profiles, sessions interner
+	type ck struct{ day, model, agent, effort, project, profile int }
 	type sk struct{ day, session int }
 	cube := map[ck][]float64{}
 	scube := map[sk][]float64{}
@@ -95,10 +98,10 @@ func Dashboard(recs []Rec, now time.Time) ([]byte, error) {
 		agent, _ := KeyOf(r, "agent")
 		effort, _ := KeyOf(r, "effort")
 		day := dayIdx[r.Time.Format("2006-01-02")]
-		k := ck{day, models.of(r.Model), agents.of(agent), efforts.of(effort)}
+		k := ck{day, models.of(r.Model), agents.of(agent), efforts.of(effort), projects.of(r.Project), profiles.of(r.Profile)}
 		c := cube[k]
 		if c == nil {
-			c = []float64{float64(k.day), float64(k.model), float64(k.agent), float64(k.effort), 0, 0, 0, 0, 0, 0, 0, 0}
+			c = []float64{float64(k.day), float64(k.model), float64(k.agent), float64(k.effort), 0, 0, 0, 0, 0, 0, 0, 0, float64(k.project), float64(k.profile)}
 			cube[k] = c
 			corder = append(corder, k)
 		}
@@ -138,7 +141,7 @@ func Dashboard(recs []Rec, now time.Time) ([]byte, error) {
 		sc[4] = float64(int64(sc[4]*1e6+0.5)) / 1e6
 		d.SessionCube = append(d.SessionCube, sc)
 	}
-	d.Models, d.Agents, d.Efforts = models.names, agents.names, efforts.names
+	d.Models, d.Agents, d.Efforts, d.Projects, d.Profiles = models.names, agents.names, efforts.names, projects.names, profiles.names
 	for _, m := range d.Models {
 		d.Families = append(d.Families, Family(m))
 	}
