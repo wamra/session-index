@@ -395,3 +395,108 @@ test('the daily budget counts today across sessions and is announced once per mu
   await turn()
   expect(seen.toasts.length).toBe(2)
 })
+
+test('settings left at their defaults are never written to the config file', async ($, on) => {
+  const seen = world(on)
+  mock.store(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  expect(seen.argv.some((a) => a.includes('config'))).toBe(false)
+  expect(seen.toasts.length).toBe(0)
+})
+
+test(
+  'a changed setting is saved to the config file once, and again only when it changes',
+  { options: { machine_name: ' workstation ', publish_enabled: true, publish_idle_minutes: 45, peers: '/a/archive.db;/b/archive.db', summarize_enabled: true } },
+  async ($, on) => {
+    const seen = world(on, 'config: saved')
+    mock.store(on)
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+    const sets = seen.argv.filter((a) => a.includes('config'))
+    expect(sets.length).toBe(1)
+    const first = sets[0] ?? []
+    expect(first.slice(first.indexOf('config'))).toEqual([
+      'config',
+      'set',
+      'paths.profile=workstation',
+      'publish.enabled=true',
+      'publish.idle_minutes=45',
+      'paths.peers=/a/archive.db;/b/archive.db',
+    ])
+    expect(seen.toasts.length).toBe(1)
+    expect(seen.toasts[0]).toContain('saved 4 plugin settings')
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+    expect(seen.argv.filter((a) => a.includes('config')).length).toBe(1)
+    expect(seen.toasts.length).toBe(1)
+  },
+)
+
+test('a setting put back to its default removes the key', async ($, on) => {
+  const seen = world(on, 'config: saved')
+  mock.store(on, { saved_settings: { machine_name: 'workstation', publish_enabled: true } })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  const set = seen.argv.find((a) => a.includes('config'))
+  expect(set?.slice(set.indexOf('config'))).toEqual(['config', 'set', 'paths.profile=', 'publish.enabled=false'])
+})
+
+test('settings the binary refuses are reported and tried again next session', { options: { machine_name: 'workstation' } }, async ($, on) => {
+  const seen = { n: 0, toasts: [] as string[] }
+  on('process.run', (_, e) => {
+    if (e.argv.includes('config')) seen.n++
+    return { value: { exitCode: 1, stdout: '', stderr: 'config set: not saved: bad value', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('tool.register', () => ({ value: {} }) as never)
+  on('command.register', () => ({ value: { command: 'sessions' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.toast', (_, e) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
+  mock.store(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  expect(seen.n).toBeGreaterThanOrEqual(2)
+  expect(seen.toasts.length).toBe(2)
+  expect(seen.toasts[0]).toContain('were not saved')
+  expect(seen.toasts[0]).toContain('bad value')
+})
+
+test('a plaintext archive is announced at most every 30 days', async ($, on) => {
+  const seen = world(on, 'db: /x/archive.db (1.0 MiB)\nencryption: off (plaintext archive)\n')
+  const clock = mock.clock(on, { now: Date.parse('2026-01-20T12:00:00Z') })
+  mock.store(on)
+  const start = () => $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await start()
+  expect(seen.toasts.length).toBe(1)
+  expect(seen.toasts[0]).toContain('not encrypted')
+  await clock.advance(2 * 86_400_000)
+  await start()
+  expect(seen.toasts.length).toBe(1)
+  await clock.advance(29 * 86_400_000)
+  await start()
+  expect(seen.toasts.length).toBe(2)
+})
+
+test('with the plaintext notice turned off nothing is announced', { options: { warn_plaintext: false } }, async ($, on) => {
+  const seen = world(on, 'encryption: off (plaintext archive)\n')
+  mock.clock(on, { now: Date.parse('2026-01-20T12:00:00Z') })
+  mock.store(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(seen.toasts.length).toBe(0)
+})
+
+test('an encrypted archive is not announced', async ($, on) => {
+  const seen = world(on, 'encryption: on (key 94d3a7cb, unlocked on this machine)\n')
+  mock.clock(on, { now: Date.parse('2026-01-20T12:00:00Z') })
+  mock.store(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(seen.toasts.length).toBe(0)
+})
+
+test('settings the config file already holds are recorded without a notice', { options: { machine_name: 'workstation' } }, async ($, on) => {
+  const seen = world(on, 'config: unchanged\n')
+  mock.store(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  expect(seen.argv.filter((a) => a.includes('config')).length).toBe(1)
+  expect(seen.toasts.length).toBe(0)
+})

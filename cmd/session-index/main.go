@@ -62,7 +62,7 @@ func init() {
 		"rebuild-derived": {cmdRebuildDerived, "rebuild-derived"},
 		"rebuild-extras":  {cmdRebuildExtras, "rebuild-extras"},
 		"version":         {cmdVersion, "version"},
-		"config":          {cmdConfig, "config [init [--force]]"},
+		"config":          {cmdConfig, "config [init [--force] | set KEY=VALUE...]"},
 		"encrypt":         {cmdEncrypt, "encrypt [--wait 30s] [--recover]"},
 		"decrypt":         {cmdDecrypt, "decrypt [--wait 30s] [--recover]"},
 		"unlock":          {cmdUnlock, "unlock"},

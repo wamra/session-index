@@ -212,7 +212,66 @@ const OPEN_TIMEOUT_MS = 300_000
 const USAGE_TIMEOUT_MS = 5000
 const DAILY_CHECK_MS = 600_000
 
-type Options = { binary?: string; guidance?: boolean; nudge?: boolean; nudge_cap?: number; health_check?: boolean; cost_budget_usd?: number; cost_budget_daily_usd?: number }
+type Options = {
+  binary?: string; guidance?: boolean; nudge?: boolean; nudge_cap?: number; health_check?: boolean; warn_plaintext?: boolean
+  cost_budget_usd?: number; cost_budget_daily_usd?: number
+  machine_name?: string; archive_path?: string; publish_enabled?: boolean; publish_folder?: string; publish_idle_minutes?: number
+  publish_max_hours?: number; peers?: string; embed_model?: string; summarize_enabled?: boolean; summarize_model?: string
+}
+
+const SETTINGS_TIMEOUT_MS = 5000
+const PLAINTEXT_EVERY_MS = 30 * 86_400_000
+
+// The plugin settings that belong to the binary, each with its key in the binary's config file and the setting's
+// default. They are saved into that file, so a session-index command typed in a terminal reads the same values.
+const SETTINGS = [
+  ['machine_name', 'paths.profile', ''],
+  ['archive_path', 'paths.db', ''],
+  ['publish_folder', 'paths.publish', ''],
+  ['publish_enabled', 'publish.enabled', false],
+  ['publish_idle_minutes', 'publish.idle_minutes', 30],
+  ['publish_max_hours', 'publish.max_hours', 24],
+  ['peers', 'paths.peers', ''],
+  ['embed_model', 'embed.model', ''],
+  ['summarize_enabled', 'summarize.enabled', true],
+  ['summarize_model', 'summarize.model', ''],
+] as const
+
+// Which settings to save: those whose value differs from what was saved last (at first, from the default). A setting
+// left at its default is never written, so it does not replace a value written into the config file by hand; a setting
+// put back to empty removes its key.
+export function settingsToSave(o: Record<string, unknown>, saved: Record<string, unknown>): { pairs: string[]; next: Record<string, unknown> } {
+  const pairs: string[] = []
+  const next = { ...saved }
+  for (const [opt, key, def] of SETTINGS) {
+    const raw = o[opt] ?? def
+    let v: string | number | boolean
+    if (typeof def === 'number') {
+      const n = Number(raw)
+      v = Number.isFinite(n) && n >= 0 ? Math.floor(n) : def
+    } else if (typeof def === 'boolean') v = raw === true || raw === 'true'
+    else v = String(raw).trim()
+    const before = opt in saved ? saved[opt] : def
+    if (v === before) continue
+    pairs.push(`${key}=${v}`)
+    next[opt] = v
+  }
+  return { pairs, next }
+}
+
+async function saveSettings($: EngineInterface, bin: string, o: Options) {
+  const saved = ((await $.store.get('saved_settings')) ?? {}) as Record<string, unknown>
+  const { pairs, next } = settingsToSave(o as Record<string, unknown>, saved)
+  if (pairs.length === 0) return
+  const r = await run($, bin, ['config', 'set', ...pairs], SETTINGS_TIMEOUT_MS)
+  if (!r.ok) {
+    $.ui.toast(`session-index: the plugin settings were not saved: ${one(r.text, 240)}`)
+    return
+  }
+  await $.store.set('saved_settings', next)
+  if (/^config: unchanged/m.test(r.text)) return
+  $.ui.toast(`session-index: saved ${pairs.length} plugin setting${pairs.length === 1 ? '' : 's'} to the session-index config file.`)
+}
 type Session = { probe: Promise<boolean> | undefined; nudged: number; compacted: boolean; costSteps: number; turnNoted: number; dailyChecked: number }
 
 // What the archive says was spent, and who spent the most of it: the total and the first group of a usage report grouped
@@ -282,7 +341,7 @@ function probeOnce($: EngineInterface, sess: Session, bin: string): Promise<bool
 // At most once a day: one toast when the archive cannot be read, or when a turn ended more than STALE_HOURS after the
 // newest archived record, which means the hooks did not archive it. Time away from the keyboard is not staleness: only
 // a turn this mod saw end counts. The check gives the binary a few seconds and never fails the session.
-async function health($: EngineInterface, bin: string) {
+async function health($: EngineInterface, bin: string, warnPlain: boolean) {
   const now = await $.clock.now()
   const today = new Date(now).toISOString().slice(0, 10)
   if ((await $.store.get('health_day')) === today) return
@@ -292,6 +351,13 @@ async function health($: EngineInterface, bin: string) {
   if (!r.ok) {
     $.ui.toast('session-index: the archive could not be read; run "session-index doctor".')
     return
+  }
+  if (warnPlain && /^encryption: off/m.test(r.text)) {
+    const last = Number(await $.store.get('plaintext_warned'))
+    if (!Number.isFinite(last) || last <= 0 || now - last > PLAINTEXT_EVERY_MS) {
+      await $.store.set('plaintext_warned', now)
+      $.ui.toast('session-index: the archive is not encrypted. Run "session-index encrypt" in a terminal to encrypt it, or turn this notice off in the plugin settings.')
+    }
   }
   const newest = newestRecord(r.text)
   if (newest === undefined || !Number.isFinite(lastTurn) || lastTurn <= 0) return
@@ -333,6 +399,7 @@ export const register: Register = (on, options) => {
   const capOpt = Number(o.nudge_cap ?? NUDGE_CAP_DEFAULT)
   const cap = Number.isFinite(capOpt) && capOpt >= 0 ? Math.floor(capOpt) : NUDGE_CAP_DEFAULT
   const healthCheck = o.health_check !== false
+  const warnPlain = o.warn_plaintext !== false
   const budgetOpt = Number(o.cost_budget_usd ?? 0)
   const budget = Number.isFinite(budgetOpt) && budgetOpt > 0 ? budgetOpt : 0
   const dailyOpt = Number(o.cost_budget_daily_usd ?? 0)
@@ -432,7 +499,8 @@ export const register: Register = (on, options) => {
       description: 'Search archived sessions: /sessions <query>, /sessions show <id>, /sessions open [project] for what was left unfinished, /sessions resume <id> for a brief to continue one, or /sessions alone for archive stats',
       argumentHint: '[query | show <id> | open [project] | resume <id>]',
     })
-    if (healthCheck && e.isInteractive) await health($, bin).catch(() => undefined)
+    await saveSettings($, bin, o).catch(() => undefined)
+    if (healthCheck && e.isInteractive) await health($, bin, warnPlain).catch(() => undefined)
     return next(e)
   })
 

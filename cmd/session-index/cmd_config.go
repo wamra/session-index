@@ -36,6 +36,8 @@ func cmdConfig(args []string, out, errw io.Writer) int {
 		}
 		out.Write(config.Effective(c, src, os.Getenv))
 		return 0
+	case len(pos) >= 1 && pos[0] == "set":
+		return configSet(path, pos[1:], out, errw)
 	case len(pos) == 1 && pos[0] == "init":
 		if _, err := os.Stat(path); err == nil && !*force {
 			fmt.Fprintf(errw, "config init: %s exists (use --force to overwrite)\n", path)
@@ -52,6 +54,6 @@ func cmdConfig(args []string, out, errw io.Writer) int {
 		fmt.Fprintf(out, "wrote %s\n", path)
 		return 0
 	}
-	fmt.Fprintln(errw, "config: usage: config [init [--force]]")
+	fmt.Fprintln(errw, "config: usage: config [init [--force] | set KEY=VALUE...]")
 	return 2
 }

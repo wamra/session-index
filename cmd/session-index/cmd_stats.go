@@ -116,6 +116,7 @@ func cmdStats(args []string, out, errw io.Writer) int {
 	ctx := context.Background()
 	db := st.DB()
 	fmt.Fprintf(out, "db: %s (%s)\n", st.Path(), humanBytes(dbSize(st.Path())))
+	doctorEncryption(st.Path(), out)
 	if other := otherArchive(st.Path()); other != "" {
 		fmt.Fprintf(out, "WARNING: %s also exists but is not used; the archive in use is %s (move or merge it yourself; nothing is renamed automatically)\n", other, filepath.Base(st.Path()))
 	}
