@@ -520,3 +520,18 @@ test('settings the config file already holds are recorded without a notice', { o
   expect(seen.argv.filter((a) => a.includes('config')).length).toBe(1)
   expect(seen.toasts.length).toBe(0)
 })
+
+test('the model settings at their shown defaults, or emptied, are never written', { options: { embed_model: 'embeddinggemma', summarize_model: ' ' } }, async ($, on) => {
+  const seen = world(on, 'config: saved')
+  mock.store(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  expect(seen.argv.filter((a) => a.includes('config')).length).toBe(0)
+})
+
+test('a changed model is saved, and emptying it afterwards saves the default model', { options: { embed_model: 'qwen3-embedding:4b', summarize_model: '' } }, async ($, on) => {
+  const seen = world(on, 'config: saved')
+  mock.store(on, { saved_settings: { summarize_model: 'qwen3:4b' } })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  const set = seen.argv.find((a) => a.includes('config'))
+  expect(set?.slice(set.indexOf('config'))).toEqual(['config', 'set', 'embed.model=qwen3-embedding:4b', 'summarize.model=gemma4:e4b'])
+})

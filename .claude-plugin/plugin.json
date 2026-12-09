@@ -107,8 +107,8 @@
     "embed_model": {
       "type": "string",
       "title": "Embedding model",
-      "description": "Model used for semantic search (saved as embed.model). Leave empty for the default, embeddinggemma on local Ollama. Changing it on an existing archive needs `session-index rebuild-derived` and `session-index embed` before semantic search works again.",
-      "default": ""
+      "description": "Model used for semantic search on local Ollama (saved as embed.model). Changing it on an existing archive needs `session-index rebuild-derived` and `session-index embed` before semantic search works again.",
+      "default": "embeddinggemma"
     },
     "summarize_enabled": {
       "type": "boolean",
@@ -119,8 +119,8 @@
     "summarize_model": {
       "type": "string",
       "title": "Summary model",
-      "description": "Model used for the summaries (saved as summarize.model). Leave empty for the default, gemma4:e4b on local Ollama.",
-      "default": ""
+      "description": "Model used for the summaries on local Ollama (saved as summarize.model).",
+      "default": "gemma4:e4b"
     }
   }
 }

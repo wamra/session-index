@@ -233,14 +233,14 @@ const SETTINGS = [
   ['publish_idle_minutes', 'publish.idle_minutes', 30],
   ['publish_max_hours', 'publish.max_hours', 24],
   ['peers', 'paths.peers', ''],
-  ['embed_model', 'embed.model', ''],
+  ['embed_model', 'embed.model', 'embeddinggemma'],
   ['summarize_enabled', 'summarize.enabled', true],
-  ['summarize_model', 'summarize.model', ''],
+  ['summarize_model', 'summarize.model', 'gemma4:e4b'],
 ] as const
 
 // Which settings to save: those whose value differs from what was saved last (at first, from the default). A setting
 // left at its default is never written, so it does not replace a value written into the config file by hand; a setting
-// put back to empty removes its key.
+// put back to empty removes its key, or for the two model settings means the default model.
 export function settingsToSave(o: Record<string, unknown>, saved: Record<string, unknown>): { pairs: string[]; next: Record<string, unknown> } {
   const pairs: string[] = []
   const next = { ...saved }
@@ -251,7 +251,7 @@ export function settingsToSave(o: Record<string, unknown>, saved: Record<string,
       const n = Number(raw)
       v = Number.isFinite(n) && n >= 0 ? Math.floor(n) : def
     } else if (typeof def === 'boolean') v = raw === true || raw === 'true'
-    else v = String(raw).trim()
+    else v = String(raw).trim() || def
     const before = opt in saved ? saved[opt] : def
     if (v === before) continue
     pairs.push(`${key}=${v}`)
