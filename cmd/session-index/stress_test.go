@@ -250,6 +250,7 @@ func newStressRun(t *testing.T, sessions, dims int) *stressRun {
 			t.Fatal(err)
 		}
 	}
+	t.Cleanup(r.killDetached) // also after a t.Fatal, so no process holds the scratch folder
 	t.Logf("seed %d (replay with SI_STRESS_SEED=%d); scratch %s", seed, seed, dir)
 	return r
 }
@@ -399,7 +400,44 @@ func (r *stressRun) wait(p *stressProc) (int, string) {
 			r.count(p.role+" busy lines", 1)
 		}
 	}
+	// A hook's error lines, and the output of any other failed command, must
+	// be one of the expected kinds; anything else fails the run.
+	var msgs []string
+	if p.role == "hook" {
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(l, "session-index:") || strings.HasPrefix(l, "open archive:") {
+				msgs = append(msgs, l)
+			}
+		}
+	} else if code != 0 {
+		msgs = append(msgs, out)
+	}
+	for _, m := range msgs {
+		if k := expectedFailure(p.role, m); k != "" {
+			r.count(p.role+" expected failure: "+k, 1)
+		} else {
+			r.fail("%s exit %d: unexpected output: %s", p.role, code, tail(m, 400))
+		}
+	}
 	return code, out
+}
+
+// expectedFailure names the kind of an expected failure message of role, or
+// returns "" for an unexpected one.
+func expectedFailure(role, msg string) string {
+	switch {
+	case strings.Contains(msg, "database is locked"), strings.Contains(msg, "busy"):
+		return "locked or busy"
+	case strings.Contains(msg, ".migrating exists"), strings.Contains(msg, "being encrypted or decrypted"):
+		return "encrypt or decrypt running or interrupted"
+	case strings.Contains(msg, "embed running, retry"), strings.Contains(msg, "already running"):
+		return "another instance running"
+	case role == "doctor":
+		return "doctor warnings"
+	case (role == "encrypt" || role == "decrypt") && (strings.Contains(msg, "sole access") || strings.Contains(msg, "still open") || strings.Contains(msg, "in use")):
+		return "no sole access"
+	}
+	return ""
 }
 
 func tail(s string, n int) string {
@@ -485,20 +523,55 @@ func (r *stressRun) killOne() {
 	r.mu.Unlock()
 }
 
-// killDetached kills every detached process and waits until none is left.
+// killDetached kills every detached process and waits until none is left:
+// three empty scans in a row (a process started a moment ago may not have
+// written its pid file yet) and embed.lock free.
 func (r *stressRun) killDetached() {
 	deadline := time.Now().Add(30 * time.Second)
+	empty := 0
 	for time.Now().Before(deadline) {
 		det := r.detached()
-		if len(det) == 0 {
-			return
-		}
 		for _, pid := range det {
 			killPid(pid)
 		}
-		time.Sleep(100 * time.Millisecond)
+		if len(det) == 0 {
+			empty++
+		} else {
+			empty = 0
+		}
+		if empty >= 3 {
+			lk, err := filelock.Try(filepath.Join(filepath.Dir(r.db), "embed.lock"))
+			if err == nil {
+				lk.Release()
+				return
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 	r.fail("detached processes still alive after 30 s: %v", r.detached())
+}
+
+// catchUpEmbed runs embed until it reports nothing pending.
+func (r *stressRun) catchUpEmbed() {
+	out := ""
+	for i := 0; i < 5; i++ {
+		p, err := r.spawn("catchup-embed", "", "embed")
+		if err != nil {
+			r.fail("start embed: %v", err)
+			return
+		}
+		var code int
+		code, out = r.wait(p)
+		if code != 0 {
+			r.fail("catch-up embed: exit %d: %s", code, tail(out, 600))
+			return
+		}
+		if strings.Contains(out, "\n0 chunks pending") || strings.HasPrefix(out, "0 chunks pending") {
+			return
+		}
+		r.killDetached()
+	}
+	r.fail("catch-up embed left chunks pending: %s", tail(out, 400))
 }
 
 func runStress(t *testing.T, mode stressMode, encrypted bool) {
@@ -517,6 +590,22 @@ func runStress(t *testing.T, mode stressMode, encrypted bool) {
 	}
 	passFile := filepath.Join(r.dir, "pass.txt")
 	os.WriteFile(passFile, []byte(testPass+"\n"), 0o600)
+	wantState := store.FilePlain
+	if encrypted {
+		wantState = store.FileOpaque
+	}
+	if encrypted {
+		// encrypt before the first archive leaves a key; the first open
+		// creates the archive encrypted
+		st, err := store.Open(r.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
+		if s, err := store.Sniff(r.db); err != nil || s != wantState {
+			t.Fatalf("the archive is not encrypted before the run: %v %v", s, err)
+		}
+	}
 
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
@@ -655,14 +744,13 @@ func runStress(t *testing.T, mode stressMode, encrypted bool) {
 			r.fail("catch-up ingest of %s: exit %d: %s", f.path, code, tail(out, 600))
 		}
 	}
-	p, err := r.spawn("catchup-embed", "", "embed")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, out := r.wait(p); code != 0 {
-		r.fail("catch-up embed: exit %d: %s", code, tail(out, 600))
-	}
+	r.catchUpEmbed()
 
+	if !mode.convert {
+		if s, err := store.Sniff(r.db); err != nil || s != wantState {
+			r.fail("archive file state %v after the run, want %v (%v)", s, wantState, err)
+		}
+	}
 	r.verify(true)
 	r.verifyReplica()
 	total := 0

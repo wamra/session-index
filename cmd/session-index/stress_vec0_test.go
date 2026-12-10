@@ -23,7 +23,9 @@ func init() {
 		if f := os.Getenv(stressHoldConvertEnv); f != "" {
 			store.BeforeVecConvertCommit = func() {
 				os.WriteFile(f, []byte("holding"), 0o600)
-				select {}
+				for {
+					time.Sleep(time.Hour) // until the test kills this process
+				}
 			}
 		}
 	})
@@ -147,10 +149,7 @@ func stressVec0(t *testing.T, encrypted bool) {
 			r.fail("catch-up ingest: %d %s", code, tail(out, 400))
 		}
 	}
-	p, _ := r.spawn("catchup-embed", "", "embed")
-	if code, out := r.wait(p); code != 0 {
-		r.fail("catch-up embed: %d %s", code, tail(out, 400))
-	}
+	r.catchUpEmbed()
 	if l := chunkVecLayout(t, r.db); l != store.VecTable {
 		r.fail("layout %v after the catch-up", l)
 	}
