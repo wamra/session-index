@@ -150,6 +150,20 @@ func TestCLIHookRewritesTranscriptOnUnconvertedVec0(t *testing.T) {
 	if l := chunkVecLayout(t, db); l != store.VecLegacy {
 		t.Fatalf("layout %v after the hooks", l)
 	}
+	ftsMarked := func() bool {
+		t.Helper()
+		ro, err := store.OpenReadOnly(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ro.Close()
+		var n int
+		ro.DB().QueryRow(`SELECT count(*) FROM meta WHERE key=?`, store.FTSRebuiltKey).Scan(&n)
+		return n == 1
+	}
+	if ftsMarked() {
+		t.Fatal("a hook ran the one-time FTS rebuild")
+	}
 	code, out, e := runCLI(t, "search", "okapi", "--mode", "fts", "--json")
 	if code != 0 || !strings.Contains(out, tsid) {
 		t.Fatalf("the rewritten transcript is not archived: %d %s %s", code, out, e)
@@ -157,6 +171,9 @@ func TestCLIHookRewritesTranscriptOnUnconvertedVec0(t *testing.T) {
 	runCLI(t, "embed") // converts; the embedder is down
 	if l := chunkVecLayout(t, db); l != store.VecTable {
 		t.Fatalf("layout %v after embed", l)
+	}
+	if !ftsMarked() {
+		t.Fatal("embed did not run the one-time FTS rebuild")
 	}
 	ro, err = store.OpenReadOnly(db)
 	if err != nil {

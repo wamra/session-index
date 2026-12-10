@@ -58,7 +58,6 @@ func RederiveDims(ctx context.Context, st *store.Store, fingerprint string, dims
 	}
 	for _, q := range []string{
 		`DELETE FROM messages`,
-		`INSERT INTO chunk_fts(chunk_fts) VALUES('delete-all')`,
 		`DELETE FROM chunks`,
 		`DELETE FROM sessions`,
 	} {
@@ -67,7 +66,7 @@ func RederiveDims(ctx context.Context, st *store.Store, fingerprint string, dims
 		}
 	}
 	// Emptied without tokenizing each row (store.ClearFTS).
-	for _, t := range []string{"file_fts", "tool_fts"} {
+	for _, t := range []string{"file_fts", "chunk_fts", "tool_fts"} {
 		if err := store.ClearFTS(ctx, conn, t); err != nil {
 			return 0, err
 		}

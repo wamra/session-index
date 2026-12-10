@@ -371,8 +371,9 @@ var BeforeFTSRebuildCommit func() error
 // again.
 var ftsRebuildRetry = time.Hour
 
-// ftsRebuildRuns counts rebuilds started by opens (for tests).
-var ftsRebuildRuns atomic.Int64
+// ftsRebuildRuns counts rebuilds started by opens, and ftsRebuildTables
+// holds how many tables the last one rebuilt (for tests).
+var ftsRebuildRuns, ftsRebuildTables atomic.Int64
 
 // FTSRebuildLockPath is the lock held by the process rebuilding the FTS5
 // tables of the archive at path.
@@ -426,7 +427,7 @@ func ensureFTSRebuilt(db *sql.DB, o Opts, isNew bool) error {
 	if n == 0 || o.path == "" {
 		return nil
 	}
-	fmt.Fprintf(os.Stderr, "session-index: rebuilt %d full-text indexes for this SQLite version in %s (no data changed)\n", n, time.Since(start).Round(time.Millisecond))
+	fmt.Fprintf(os.Stderr, "session-index: rebuilt %d full-text indexes for this SQLite version in %s (NUL bytes in the indexed text replaced by spaces; archived records unchanged)\n", n, time.Since(start).Round(time.Millisecond))
 	os.Remove(FTSRebuildFailedPath(o.path))
 	if conn, err := db.Conn(ctx); err == nil {
 		conn.ExecContext(ctx, `PRAGMA busy_timeout=2000`)
@@ -437,8 +438,8 @@ func ensureFTSRebuilt(db *sql.DB, o Opts, isNew bool) error {
 	return nil
 }
 
-// rebuildAllFTS rebuilds every FTS5 table, one IMMEDIATE transaction each,
-// then sets the mark; it returns how many tables it rebuilt (0 when another
+// rebuildAllFTS rebuilds every FTS5 table (once marked, only those with
+// pending deletes), one IMMEDIATE transaction each, then sets the mark; it returns how many tables it rebuilt (0 when another
 // process finished first).
 func rebuildAllFTS(ctx context.Context, db *sql.DB) (int, error) {
 	conn, err := db.Conn(ctx)
@@ -474,6 +475,35 @@ func rebuildAllFTS(ctx context.Context, db *sql.DB) (int, error) {
 	tables, err := FTSTables(ctx, conn)
 	if err != nil {
 		return 0, err
+	}
+	// Once marked, only the tables with pending deletes need a rebuild.
+	var marked int
+	if err := eachRow(ctx, conn, `SELECT count(*) FROM meta WHERE key=?`, []any{FTSRebuiltKey}, func(r *sql.Rows) error { return r.Scan(&marked) }); err != nil {
+		return 0, err
+	}
+	if marked > 0 {
+		pending := map[string]bool{}
+		if err := eachRow(ctx, conn, `SELECT DISTINCT tbl FROM fts_pending`, nil, func(r *sql.Rows) error {
+			var t string
+			err := r.Scan(&t)
+			pending[t] = true
+			return err
+		}); err != nil {
+			return 0, err
+		}
+		var only []string
+		for _, t := range tables {
+			if pending[t] {
+				only = append(only, t)
+			}
+		}
+		tables = only
+	}
+	ftsRebuildTables.Store(int64(len(tables)))
+	if marked > 0 {
+		if _, err := conn.ExecContext(ctx, `DELETE FROM fts_pending WHERE tbl NOT IN (SELECT name FROM sqlite_master WHERE type='table')`); err != nil {
+			return 0, err
+		}
 	}
 	for _, t := range tables {
 		if err := inTx(func() error { return rebuildFTSTable(ctx, conn, t) }); err != nil {

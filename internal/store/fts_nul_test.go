@@ -271,6 +271,9 @@ func TestNulRowAfterRebuildRearms(t *testing.T) {
 	if ftsRebuildRuns.Load() != before+1 {
 		t.Fatal("pending delete did not trigger a rebuild")
 	}
+	if ftsRebuildTables.Load() != 1 {
+		t.Fatal("re-armed rebuild did not rebuild only tool_fts")
+	}
 	if n := countQ(t, st, `SELECT count(*) FROM tool_fts WHERE record_id = 77`); n != 0 {
 		t.Fatalf("row kept: %d", n)
 	}

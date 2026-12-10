@@ -1,5 +1,11 @@
 // mkftsnul writes a plaintext archive with the v1.1.0 build (ncruces v0.21.3)
-// whose FTS5 tables index text containing NUL bytes.
+// whose FTS5 tables index text containing NUL bytes. It must be built in a
+// v1.1.0 checkout, not this one:
+//
+//	git worktree add --detach /private/tmp/si-v110 v1.1.0
+//	mkdir -p /private/tmp/si-v110/cmd/mkftsnul && cp main.go /private/tmp/si-v110/cmd/mkftsnul/
+//	cd /private/tmp/si-v110 && SESSION_INDEX_KEY_DIR=/private/tmp/k go run ./cmd/mkftsnul out.sqlite /private/tmp/root
+//	gzip -9 -c out.sqlite > legacy-fts-nul.db.gz
 package main
 
 import (
@@ -49,11 +55,10 @@ func main() {
 		must(err)
 	}
 	for _, t := range []string{"chunk_fts", "tool_fts", "asset_fts", "file_fts"} {
-		var n, nul int
+		var n int
 		must(db.QueryRow(`SELECT count(*) FROM ` + t).Scan(&n))
 		_, err := db.Exec(`INSERT INTO ` + t + `(` + t + `) VALUES('integrity-check')`)
 		fmt.Printf("%s rows=%d integrity=%v\n", t, n, err)
-		_ = nul
 	}
 	var nulTool, nulChunk int
 	db.QueryRow(`SELECT count(*) FROM tool_fts WHERE instr(text, char(0))>0`).Scan(&nulTool)
