@@ -18,13 +18,18 @@ import (
 	"github.com/wamra/session-index/internal/keys"
 )
 
-// TestTailRead (opt-in): one writer and eight reader processes on the last 64 rows of an encrypted
-// WAL archive opened through this package (synchronous=FULL), for
-// TAILREAD_SECS seconds. Readers re-hash every body they read.
+// TestTailRead: one writer and eight reader processes on the last 64 rows of an encrypted
+// WAL archive opened through this package (synchronous=FULL). Readers re-hash
+// every body they read; a torn read (ncruces/go-sqlite3 #445, Adiantum under
+// WAL) shows up as a hash mismatch or a "malformed" error. It runs for 4 s in a
+// normal test run (skipped with -short) and for TAILREAD_SECS seconds when set.
 func TestTailRead(t *testing.T) {
 	secs, _ := strconv.Atoi(os.Getenv("TAILREAD_SECS"))
 	if secs == 0 {
-		t.Skip("TAILREAD_SECS not set")
+		if testing.Short() {
+			t.Skip("-short; set TAILREAD_SECS to run")
+		}
+		secs = 4
 	}
 	dir := t.TempDir()
 	if d := os.Getenv("TAILREAD_DIR"); d != "" {
@@ -61,6 +66,7 @@ func TestTailRead(t *testing.T) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	results := map[string]string{}
+	failed := map[string]bool{}
 	for _, role := range []string{"writer", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"} {
 		wg.Add(1)
 		go func(role string) {
@@ -74,6 +80,9 @@ func TestTailRead(t *testing.T) {
 			}
 			mu.Lock()
 			results[role] = fmt.Sprintf("exit=%v %s", err, res)
+			if err != nil || res == "" {
+				failed[role] = true
+			}
 			mu.Unlock()
 		}(role)
 	}
@@ -102,6 +111,12 @@ func TestTailRead(t *testing.T) {
 	t.Logf("journal=%s secs=%d integrity=%s rows=%d bad_rows_at_verify=%d", jm, secs, ic, rows, bad)
 	for _, role := range []string{"writer", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"} {
 		t.Logf("%s: %s", role, results[role])
+		if failed[role] {
+			t.Errorf("%s failed: %s", role, results[role])
+		}
+	}
+	if ic != "ok" || bad > 0 || rows == 0 {
+		t.Errorf("after the run: integrity=%s rows=%d bad_rows=%d", ic, rows, bad)
 	}
 }
 
@@ -133,6 +148,14 @@ func TestTailReadWorker(t *testing.T) {
 		}
 		st.Close()
 		fmt.Printf("RESULT writes=%d errors=%v\n", n, errs)
+		for e := range errs {
+			if isCorrupt(e) {
+				os.Exit(2)
+			}
+		}
+		if n == 0 {
+			os.Exit(2)
+		}
 		return
 	}
 	st, err := OpenReadOnly(path)
@@ -147,7 +170,7 @@ func TestTailReadWorker(t *testing.T) {
 		rows, err := st.DB().Query(`SELECT sha, body FROM tail ORDER BY id DESC LIMIT 64`)
 		if err != nil {
 			errs[err.Error()]++
-			if strings.Contains(err.Error(), "malformed") || strings.Contains(err.Error(), "not a database") {
+			if isCorrupt(err.Error()) {
 				corrupt = true
 			}
 			continue
@@ -157,6 +180,7 @@ func TestTailReadWorker(t *testing.T) {
 			var b []byte
 			if err := rows.Scan(&sha, &b); err != nil {
 				errs[err.Error()]++
+				corrupt = corrupt || isCorrupt(err.Error())
 				break
 			}
 			s := sha256.Sum256(b)
@@ -167,7 +191,7 @@ func TestTailReadWorker(t *testing.T) {
 		}
 		if err := rows.Err(); err != nil {
 			errs[err.Error()]++
-			if strings.Contains(err.Error(), "malformed") || strings.Contains(err.Error(), "not a database") {
+			if isCorrupt(err.Error()) {
 				corrupt = true
 			}
 		}
@@ -179,4 +203,8 @@ func TestTailReadWorker(t *testing.T) {
 	if corrupt || mism > 0 {
 		os.Exit(2)
 	}
+}
+
+func isCorrupt(msg string) bool {
+	return strings.Contains(msg, "malformed") || strings.Contains(msg, "not a database")
 }
