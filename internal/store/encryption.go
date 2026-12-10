@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/ncruces/go-sqlite3"
 	_ "github.com/ncruces/go-sqlite3/vfs/adiantum"
@@ -87,6 +88,18 @@ func keyFor(path string) (string, error) {
 	state, err := Sniff(path)
 	if err != nil {
 		return "", err
+	}
+	// Another process may be writing the first page of a new archive, so a
+	// header can be seen half-written. Without a key file that would be a
+	// hard error: read again for a short while before saying so.
+	for wait := time.Millisecond; state == FileOpaque && wait <= 512*time.Millisecond; wait *= 2 {
+		if _, _, kerr := keys.ForArchive(path); !errors.Is(kerr, keys.ErrNoKeyFile) {
+			break
+		}
+		time.Sleep(wait)
+		if state, err = Sniff(path); err != nil {
+			return "", err
+		}
 	}
 	if state == FilePlain {
 		return "", nil
