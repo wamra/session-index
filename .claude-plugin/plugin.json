@@ -1,0 +1,127 @@
+{
+  "name": "session-index",
+  "description": "Lossless, searchable archive of your Claude Code sessions with usage and cost reports: hooks keep it current; skills, the session-searcher agent, five tools (search, show, commands, files, open_items) and /sessions query it, with hints that point Claude at the archive. Binaries for macOS, Linux and Windows are bundled.",
+  "license": "MIT",
+  "author": {
+    "name": "wamra"
+  },
+  "userConfig": {
+    "binary": {
+      "type": "string",
+      "title": "session-index binary",
+      "description": "Command or absolute path of the session-index executable. Leave the default to use the binary bundled with the plugin.",
+      "default": "session-index"
+    },
+    "guidance": {
+      "type": "boolean",
+      "title": "Tell the model about the archive",
+      "description": "Add one short paragraph to the system prompt saying that past sessions are archived and which tools search and read them. Turn off to keep the system prompt unchanged.",
+      "default": true
+    },
+    "nudge": {
+      "type": "boolean",
+      "title": "Hint when the archive would answer better",
+      "description": "One short line the model reads, never the user: after a Grep, Glob, Read or Bash search over the transcript files, beside a prompt that refers to an earlier session, and beside the first prompt after a compaction. Never blocks or rewrites anything; not shown for subagents; the first two at most nudge_cap times per session. Turn off for no hints.",
+      "default": true
+    },
+    "nudge_cap": {
+      "type": "number",
+      "title": "Most hints per session",
+      "description": "How many hints one session gets before they stop (0 gives none). Only used when nudge is on.",
+      "default": 3,
+      "min": 0,
+      "max": 20
+    },
+    "health_check": {
+      "type": "boolean",
+      "title": "Warn when the archive is stale",
+      "description": "At most once a day, at the start of an interactive session, show one notice if the archive cannot be read or nothing has been archived for three days. Turning it off also turns off the plaintext notice.",
+      "default": true
+    },
+    "warn_plaintext": {
+      "type": "boolean",
+      "title": "Remind me while the archive is not encrypted",
+      "description": "At most once every 30 days, show one notice while the archive is a plaintext file. Encryption itself is not a setting: it is turned on once with `session-index encrypt` in a terminal, which asks for a passphrase and rewrites the archive.",
+      "default": true
+    },
+    "cost_budget_usd": {
+      "type": "number",
+      "title": "Session cost budget in US dollars",
+      "description": "Show one notice each time the session's estimated cost passes another multiple of this amount, naming the agent that spent the most. 0 turns it off.",
+      "default": 0,
+      "min": 0
+    },
+    "cost_budget_daily_usd": {
+      "type": "number",
+      "title": "Daily cost budget in US dollars",
+      "description": "Show one notice each time the estimated cost of today's archived sessions, on every machine whose archive is readable here, passes another multiple of this amount. Checked when a turn ends, at most every ten minutes. 0 turns it off.",
+      "default": 0,
+      "min": 0
+    },
+    "machine_name": {
+      "type": "string",
+      "title": "This machine's name in the archive",
+      "description": "The name sessions from this machine are filed under (saved as paths.profile). Leave empty to use the name of the folder ~/.claude points to, or \"default\" when it is a plain folder.",
+      "default": ""
+    },
+    "archive_path": {
+      "type": "file",
+      "title": "Archive file",
+      "description": "Where the archive database is (saved as paths.db). Leave empty for the default. Changing this does not move the archive: close every session and move the file first, or a new empty archive starts at the new place.",
+      "default": ""
+    },
+    "publish_enabled": {
+      "type": "boolean",
+      "title": "Publish a read-only copy for my other machines",
+      "description": "After a stretch without activity, write an encrypted read-only copy of the archive to the publish folder. Needs the folder below and one run of `session-index publish init` in a terminal, which sets the passphrase.",
+      "default": false
+    },
+    "publish_folder": {
+      "type": "directory",
+      "title": "Publish folder",
+      "description": "Folder for this machine's published copy, normally inside a synced folder and named after the machine (saved as paths.publish).",
+      "default": ""
+    },
+    "publish_idle_minutes": {
+      "type": "number",
+      "title": "Publish after this many minutes without activity",
+      "description": "Only used when publishing is on.",
+      "default": 30,
+      "min": 1,
+      "max": 1440
+    },
+    "publish_max_hours": {
+      "type": "number",
+      "title": "Publish at least every this many hours",
+      "description": "While sessions stay active, a copy is still written once the last one is this old. Only used when publishing is on.",
+      "default": 24,
+      "min": 1,
+      "max": 720
+    },
+    "peers": {
+      "type": "string",
+      "title": "Other machines' archives",
+      "description": "Paths of published archive.db files from other machines, separated by semicolons (saved as paths.peers). Search and usage reports read them too. Leave empty to look for archives next to this profile folder.",
+      "default": ""
+    },
+    "embed_model": {
+      "type": "string",
+      "title": "Embedding model",
+      "description": "Model used for semantic search (saved as embed.model). Leave empty for the default, embeddinggemma on local Ollama. Changing it on an existing archive needs `session-index rebuild-derived` and `session-index embed` before semantic search works again.",
+      "default": ""
+    },
+    "summarize_enabled": {
+      "type": "boolean",
+      "title": "Summarize tool output and file changes",
+      "description": "Write a one-line summary of each archived tool output and file change with the summary model, so searches and file history read better.",
+      "default": true
+    },
+    "summarize_model": {
+      "type": "string",
+      "title": "Summary model",
+      "description": "Model used for the summaries (saved as summarize.model). Leave empty for the default, gemma4:e4b on local Ollama.",
+      "default": ""
+    }
+  },
+  "version": "2.0.2"
+}

@@ -1,0 +1,44 @@
+# session-index
+
+Claude Code forgets. Old transcripts expire and compaction hides earlier detail. `session-index` keeps all of it in a local archive that Claude can search.
+
+- **Lossless.** Every transcript line is stored, and `session-index restore` rebuilds a session byte for byte (a test covers it).
+- **Searchable.** Full text, meaning (embeddings from Ollama or a hosted provider) or both, and one command that shows where a token first appeared: `search --oldest`, `show --find`.
+- **Usage and cost.** Tokens and estimated cost by model, day, project, session or agent, across this machine and every peer archive it can read (`--own` for this one only), plus an offline HTML dashboard. Prices are the Claude API list prices; `session-index usage prices` shows them, and a `pricing` section in the config replaces or adds a model with its own input, output, cache-read, 5-minute and 1-hour cache-write prices.
+- **Inside Claude Code.** A search skill, the `session-searcher` agent, usage skills, a `/sessions` command, and five tools: `search`, `show`, `commands` (how a shell command was run before), `files` (which sessions changed a file) and `open_items` (what recent sessions left unfinished, or a brief for continuing one; also `session-index open`).
+- **Hints, not blocks.** Claude is told the archive exists, and gets one short hint when it greps transcript files, when a prompt refers to an earlier session, and after a compaction. A notice appears if nothing has been archived for three days, or when a session or a day passes a cost budget you set. Each of these has a switch under Settings.
+- **One settings form.** Settings also holds what the binary needs: this machine's name, the archive file, publishing (on or off, folder, timing), other machines' archives, the embedding and summary models, and a reminder while the archive is not encrypted. A setting you change is saved into `config.json` at the next session start, so `session-index` in a terminal reads the same values; a setting left at its default never replaces what you wrote in `config.json` by hand. `session-index config set KEY=VALUE` does the same from a terminal.
+- **Search other machines.** `session-index publish` writes an encrypted, read-only replica of the archive to a folder you choose (a synced one, for example) after a stretch of inactivity; other machines list it under `paths.peers` and search it after `session-index unlock`. Set the folder as `paths.publish`, run `session-index publish init` once, then set `"publish": {"enabled": true}` (`idle_minutes` 30 and `max_hours` 24 by default); `session-index publish status` shows the last copy.
+- **Safe to leave on.** Hooks never fail a session, the archive stays on your machine, and it can be encrypted at rest.
+
+## Install
+
+Everything installs, updates and uninstalls through the Claude Code plugin commands. The plugin bundles the `session-index` binary for macOS, Linux and Windows (amd64 and arm64).
+
+```
+claude plugin marketplace add wamra/wammy-plugins
+claude plugin install session-index@wammy-plugins
+```
+
+Restart Claude Code (or run `/reload-plugins`). The tools and hints are a mod, tested on Claude Code v2.1.329.
+
+| | Command |
+|---|---|
+| Update | `claude plugin update session-index@wammy-plugins` |
+| Settings | `claude plugin configure session-index@wammy-plugins` |
+| Disable / enable | `claude plugin disable session-index@wammy-plugins` / `claude plugin enable session-index@wammy-plugins` |
+| Uninstall | `claude plugin uninstall session-index@wammy-plugins` |
+
+**Upgrading to 2.0.** Update every machine that shares or peers an archive. 2.0 fixes two database driver bugs that could corrupt an encrypted archive under many parallel sessions, and converts the stored vectors once, on the first write, without re-embedding. The file grows until the next `VACUUM`. A machine still on 1.x keeps full-text search and archiving on a converted archive, but its vector and hybrid search fail. The newer SQLite also indexes text past a NUL byte, where 1.x stopped, so on an archive written by 1.x `doctor` (and 2.0.0 itself) reports a "malformed inverted index" for the full-text tables that hold such text, and a 2.0.0 write that deletes such a row can fail or damage the index. Later 2.x builds rebuild every full-text index once, on the first write that is not a hook (the background embed a hook starts does it), with NUL bytes replaced by spaces in the indexed text; the archived records are not changed, and nothing is re-embedded. Until then, and for rows a 1.x or 2.0.0 machine writes later, such rows are deleted by the next rebuild instead. Skip 2.0.0 on machines that share an archive. Run `session-index doctor` after upgrading; if it still reports a failed integrity check, run `session-index repair`.
+
+Uninstalling removes the plugin and its stored options. The archive is yours and stays, by default in `~/.claude/cache/session-archive/` (or `~/.index/` on a new install). Delete that folder to remove it. Run `session-index doctor` (while the plugin is enabled, Claude can run it from the Bash tool) to check the archive and the hooks.
+
+Semantic search needs Ollama with `embeddinggemma`, or another provider set in `~/.config/session-index/config.json`. Without one, search falls back to full text.
+
+**No hosted models behind a local server.** Ollama can forward a request to its hosted service, so with provider `ollama`, or `openai` at a local or private address, a model whose tag is `cloud` or ends in `-cloud`, or that the server lists with `remote_model` or `remote_host` (`GET /api/tags`), is refused before any text is sent. `embed`, `summarize`, `open`, `rebuild-derived` and vector search fail with the reason, `doctor` reports it, automatic search warns and uses full text, and archiving carries on. There is no opt-in; to use a hosted model, configure its provider explicitly.
+
+**Installed it the old way?** Run `session-index doctor`. It lists leftovers from earlier routes (a plugin from the old `session-index` marketplace, hooks in `settings.json`, copied skills) and prints the commands that remove them.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
