@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/binary"
 	"errors"
@@ -43,9 +44,8 @@ func TestOpenCreatesSchemaAndVec(t *testing.T) {
 		t.Fatalf("chunks_pending index missing: %d %v", idx, err)
 	}
 
-	var ver string
-	if err := db.QueryRow(`select vec_version()`).Scan(&ver); err != nil || ver == "" {
-		t.Fatalf("vec_version %q %v", ver, err)
+	if l, err := ChunkVecLayout(context.Background(), db); err != nil || l != VecTable {
+		t.Fatalf("chunk_vec layout %v %v", l, err)
 	}
 
 	ins := `insert into chunk_vec(rowid, embedding, session_id, project, kind, role, ts) values (?,?,?,?,?,?,?)`
@@ -56,25 +56,30 @@ func TestOpenCreatesSchemaAndVec(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	knn := func(extra string) []int {
-		rows, err := db.Query(`select rowid from chunk_vec where embedding match ? and k = 2 `+extra+` order by distance`, vec(1, 0))
-		if err != nil {
+	scan := func(f VecFilter) []int64 {
+		var ids []int64
+		if err := ScanVectors(context.Background(), db, f, func(r *VecRow) error {
+			if len(r.Embedding) != VecDim*4 {
+				t.Fatalf("embedding %d bytes", len(r.Embedding))
+			}
+			ids = append(ids, r.ID)
+			return nil
+		}); err != nil {
 			t.Fatal(err)
-		}
-		defer rows.Close()
-		var ids []int
-		for rows.Next() {
-			var id int
-			rows.Scan(&id)
-			ids = append(ids, id)
 		}
 		return ids
 	}
-	if got := knn(""); len(got) != 2 || got[0] != 1 || got[1] != 3 {
-		t.Fatalf("knn = %v, want [1 3]", got)
+	if got := scan(VecFilter{}); len(got) != 3 {
+		t.Fatalf("scan = %v, want 3 rows", got)
 	}
-	if got := knn("and kind = 'main'"); len(got) != 2 || got[0] != 1 || got[1] != 2 {
-		t.Fatalf("filtered knn = %v, want [1 2]", got)
+	if got := scan(VecFilter{Kind: "main"}); len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("filtered scan = %v, want [1 2]", got)
+	}
+	if got := scan(VecFilter{Since: 1002}); len(got) != 1 || got[0] != 3 {
+		t.Fatalf("since scan = %v, want [3]", got)
+	}
+	if got := scan(VecFilter{IDs: map[int64]bool{2: true, 3: true}, Kind: "main"}); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("id scan = %v, want [2]", got)
 	}
 
 	if _, err := db.Exec(`insert into chunk_fts(rowid,text) values (1,'xxabcxx')`); err != nil {

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
@@ -72,7 +71,7 @@ func Snapshot(ctx context.Context, src, dst string, o SnapshotOpts) (SnapshotRes
 	sq.Set("mode", "ro")
 	sq.Add("_pragma", "busy_timeout(5000)")
 	withKey(sq, srcKey)
-	db, err := sql.Open("sqlite3", dsn(src, sq))
+	db, err := openDB(src, sq)
 	if err != nil {
 		return res, redact(err, srcKey)
 	}

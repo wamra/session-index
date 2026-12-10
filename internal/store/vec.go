@@ -33,19 +33,42 @@ func (e *DimsMismatchError) Error() string {
 	return fmt.Sprintf("embedding dimensions mismatch: the archive stores %d, the configuration wants %d; revert the embedder configuration, or run `session-index rebuild-derived` to recreate chunk_vec at %d and then `session-index embed` to re-embed", e.Stored, e.Config, e.Config)
 }
 
-// CreateChunkVecSQL returns the statement that creates chunk_vec with dims.
+// CreateChunkVecSQL returns the statement that creates chunk_vec with dims:
+// a plain table of little-endian float32 vectors with the metadata columns
+// the vector search filters on. Ranking is done in Go (internal/search), so
+// the table needs no extension module. The CHECK keeps every vector at the
+// archive's size, as the vec0 table it replaces did.
 func CreateChunkVecSQL(dims int) string {
-	return fmt.Sprintf(`CREATE VIRTUAL TABLE IF NOT EXISTS chunk_vec USING vec0(
-  embedding float[%d],
-  session_id text,
-  project text,
-  kind text,
-  role text,
-  ts integer
-)`, dims)
+	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS chunk_vec(
+  id INTEGER PRIMARY KEY,
+  embedding BLOB NOT NULL CHECK(length(embedding) = %d),
+  session_id TEXT,
+  project TEXT,
+  kind TEXT,
+  role TEXT,
+  ts INTEGER
+)`, dims*4)
 }
 
-var vecDimsRe = regexp.MustCompile(`(?i)float\[(\d+)\]`)
+// vecDimsRe reads the vector size from a vec0 DDL (float[768]); vecBytesRe
+// from the plain table's CHECK (length(embedding) = 3072 bytes).
+var (
+	vecDimsRe  = regexp.MustCompile(`(?i)float\[(\d+)\]`)
+	vecBytesRe = regexp.MustCompile(`(?i)length\(embedding\)\s*=\s*(\d+)`)
+)
+
+// ddlDims returns the vector size named by a chunk_vec DDL (0 if none).
+func ddlDims(ddl string) int {
+	if m := vecDimsRe.FindStringSubmatch(ddl); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	if m := vecBytesRe.FindStringSubmatch(ddl); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n / 4
+	}
+	return 0
+}
 
 // VecDims returns meta.vec_dims (0 when unset).
 func VecDims(db *sql.DB) (int, error) {
@@ -91,15 +114,16 @@ func ensureVec(db *sql.DB, o Opts) error {
 		case err != nil:
 			return err
 		default: // archive that predates meta.vec_dims
-			m := vecDimsRe.FindStringSubmatch(ddl)
-			if m == nil {
+			if stored = ddlDims(ddl); stored == 0 {
 				return fmt.Errorf("cannot read the vector size from chunk_vec: %s", ddl)
 			}
-			stored, _ = strconv.Atoi(m[1])
 		}
 		if _, err := db.Exec(`INSERT OR REPLACE INTO meta(key, value) VALUES ('vec_dims', ?)`, strconv.Itoa(stored)); err != nil {
 			return err
 		}
+	}
+	if err := migrateLegacyVec(db); err != nil {
+		return fmt.Errorf("convert the vec0 chunk_vec table: %w", err)
 	}
 	if err := normalizeFingerprint(db); err != nil {
 		return err
@@ -138,8 +162,5 @@ func EffectiveVecDims(db *sql.DB) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if m := vecDimsRe.FindStringSubmatch(ddl); m != nil {
-		return strconv.Atoi(m[1])
-	}
-	return 0, nil
+	return ddlDims(ddl), nil
 }

@@ -163,7 +163,7 @@ func openRaw(path, hexKey string, readOnly bool) (*sql.DB, error) {
 		q.Set("mode", "rw")
 	}
 	withKey(q, hexKey)
-	db, err := sql.Open("sqlite3", dsn(path, q))
+	db, err := openDB(path, q)
 	if err != nil {
 		return nil, redact(err, hexKey)
 	}
@@ -233,7 +233,9 @@ func tableCounts(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) (map[string]int64, error) {
-	rows, err := q.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`)
+	// A vec0 table of an earlier version is skipped: this build cannot open
+	// it, and its rows live in its shadow tables, which are counted.
+	rows, err := q.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND NOT (sql LIKE 'CREATE VIRTUAL TABLE%' AND sql LIKE '%USING vec0%') ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +316,6 @@ func convert(ctx context.Context, path, srcKey, dstKey string, o ConvertOpts) (b
 		o.Settle = time.Second
 	}
 	redactAll := func(e error) error { return redact(redact(e, srcKey), dstKey) }
-	setupCompilationCache(path)
 
 	marker := MarkerPath(path)
 	stale := exists(marker)
@@ -363,6 +364,11 @@ func convert(ctx context.Context, path, srcKey, dstKey string, o ConvertOpts) (b
 	defer src.Close()
 	conn, err := src.Conn(ctx)
 	if err != nil {
+		// The driver reads the database while connecting, so a wrong key
+		// can already fail here.
+		if srcKey != "" && errors.Is(err, sqlite3.NOTADB) {
+			return "", fmt.Errorf("%w: %s", ErrWrongKey, path)
+		}
 		return "", redactAll(err)
 	}
 	defer conn.Close()

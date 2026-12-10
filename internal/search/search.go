@@ -3,17 +3,14 @@ package search
 import (
 	"context"
 	"database/sql"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/wamra/session-index/internal/embed"
 	"github.com/wamra/session-index/internal/paths"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/store"
@@ -351,7 +348,8 @@ func (c *queryVec) get(ctx context.Context) ([]float32, error) {
 	return c.v, c.err
 }
 
-// maxVecK is sqlite-vec's cap on the KNN k.
+// maxVecK caps the KNN k. It was sqlite-vec's limit; the Go ranking that
+// replaced vec0 keeps it so candidate pools grow as before.
 const maxVecK = 4096
 
 // runPool runs the routed legs with candidate pool n and groups the result.
@@ -442,40 +440,15 @@ func isDown(err error) bool {
 // vecLeg is a standalone KNN over chunk_vec (never joined); filters run
 // inside the KNN through the metadata columns. Score is 1 - distance.
 func vecLeg(ctx context.Context, db *sql.DB, v []float32, n int, f filter) ([]cand, error) {
-	sqlText := `SELECT rowid, distance FROM chunk_vec WHERE embedding MATCH ? AND k = ?`
-	args := []any{embed.VecBytes(v), n}
-	if f.Project != "" {
-		sqlText += ` AND project = ?`
-		args = append(args, f.Project)
-	}
-	if f.Kind != "" {
-		sqlText += ` AND kind = ?`
-		args = append(args, f.Kind)
-	}
-	if f.Role != "" {
-		sqlText += ` AND role = ?`
-		args = append(args, f.Role)
-	}
+	vf := store.VecFilter{Project: f.Project, Kind: f.Kind, Role: f.Role, Dims: len(v)}
 	if !f.Since.IsZero() {
-		sqlText += ` AND ts >= ?`
-		args = append(args, f.Since.Unix())
+		vf.Since = f.Since.Unix()
 	}
-	rows, err := db.QueryContext(ctx, sqlText, args...)
+	out, err := rankVectors(ctx, db, v, n, vf)
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)
 	}
-	defer rows.Close()
-	var out []cand
-	for rows.Next() {
-		var c cand
-		var d float64
-		if err := rows.Scan(&c.id, &d); err != nil {
-			return nil, err
-		}
-		c.score = 1 - d
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 var (
@@ -981,7 +954,7 @@ func toolChunks(ctx context.Context, db *sql.DB, recs []int64, f filter) ([]int6
 // Measured on the live archive (30,089 chunks, vector search end to end):
 // unfiltered 190 ms; --profile default (250 chunks, 0.8%) 162 ms by exact
 // scan; a mid-sized profile (8,288 chunks, 27%) 2,021 ms p50 by exact scan because
-// every profile vector is fetched from vec0 by rowid in 500-id batches. The
+// every profile vector was fetched from vec0 by rowid in 500-id batches. The
 // 4096 KNN cap only starves tiny profiles (0.8% of 4096 is about 34
 // candidates), whereas a 27% profile gets about 1,100 candidates in the first
 // KNN pass, so larger profiles use the KNN with the pool-doubling loop.
@@ -1025,40 +998,13 @@ func exactProfileLeg(ctx context.Context, s *source, profile string, v []float32
 	if len(ids) > exactScanMax {
 		return nil, false, nil
 	}
-	const batch = 500
-	for i := 0; i < len(ids); i += batch {
-		part := ids[i:min(i+batch, len(ids))]
-		ph := strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")
-		a := make([]any, len(part))
-		for j, id := range part {
-			a[j] = id
-		}
-		rows, err := s.db.QueryContext(ctx, `SELECT rowid, embedding FROM chunk_vec WHERE rowid IN (`+ph+`)`, a...)
-		if err != nil {
-			return nil, false, fmt.Errorf("exact scan: %w", err)
-		}
-		for rows.Next() {
-			var id int64
-			var b []byte
-			if err := rows.Scan(&id, &b); err != nil {
-				rows.Close()
-				return nil, false, err
-			}
-			if len(b) != len(v)*4 {
-				continue
-			}
-			var sum float64
-			for k := range v {
-				d := float64(math.Float32frombits(binary.LittleEndian.Uint32(b[k*4:])) - v[k])
-				sum += d * d
-			}
-			out = append(out, cand{id: id, score: 1 - math.Sqrt(sum)})
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, false, err
-		}
+	set := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	out, err = rankVectors(ctx, s.db, v, 0, store.VecFilter{IDs: set})
+	if err != nil {
+		return nil, false, fmt.Errorf("exact scan: %w", err)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].score > out[j].score })
 	return out, true, nil // every profile chunk: n does not truncate an exact scan

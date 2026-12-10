@@ -1,11 +1,8 @@
 module github.com/wamra/session-index
 
-go 1.24.1
+go 1.26.0
 
-require (
-	github.com/ncruces/go-sqlite3 v0.21.3
-	github.com/tetratelabs/wazero v1.9.0
-)
+require github.com/ncruces/go-sqlite3 v0.38.2
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.48.0
@@ -13,8 +10,8 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/bedrockruntime v1.63.13
 	github.com/aws/smithy-go v1.28.9
 	github.com/klauspost/compress v1.19.2
-	golang.org/x/crypto v0.31.0
-	golang.org/x/term v0.32.0
+	golang.org/x/crypto v0.59.0
+	golang.org/x/term v0.48.0
 )
 
 require (
@@ -30,13 +27,11 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sso v1.39.5 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.5 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.52.0 // indirect
+	github.com/ncruces/go-sqlite3-wasm/v6 v6.7.35401 // indirect
 	lukechampine.com/adiantum v1.1.1 // indirect
 )
 
 require (
-	github.com/asg017/sqlite-vec-go-bindings v0.1.6
 	github.com/ncruces/julianday v1.0.0 // indirect
-	golang.org/x/sys v0.33.0
+	golang.org/x/sys v0.50.0
 )
-
-replace github.com/ncruces/go-sqlite3 => github.com/wamra/go-sqlite3 v0.21.4-0.20261122011840-db0c8d9b495d

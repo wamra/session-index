@@ -9,57 +9,28 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"runtime"
-	"sync"
 
-	_ "github.com/asg017/sqlite-vec-go-bindings/ncruces"
 	"github.com/ncruces/go-sqlite3"
-	_ "github.com/ncruces/go-sqlite3/driver"
-	"github.com/tetratelabs/wazero"
-	"github.com/tetratelabs/wazero/api"
-	"github.com/tetratelabs/wazero/experimental"
+	"github.com/ncruces/go-sqlite3/driver"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
 	"github.com/wamra/session-index/internal/provider"
 )
 
-// The sqlite-vec wasm build uses atomics, which wazero gates behind the
-// threads feature flag. Must be set before the first connection is opened.
-func init() { sqlite3.RuntimeConfig = baseConfig() }
-
-func baseConfig() wazero.RuntimeConfig {
-	return wazero.NewRuntimeConfig().
-		WithCoreFeatures(api.CoreFeaturesV2 | experimental.CoreFeaturesThreads)
+// openDB opens a database/sql handle on the "file:" URI of path with the
+// query q. FTS5 is not built into the driver's SQLite, so every connection
+// registers it, and the vec0 stub of vec_legacy.go. Transactions stay DEFERRED, as with earlier driver versions
+// (the driver now defaults to IMMEDIATE unless _txlock is given).
+func openDB(path string, q url.Values) (*sql.DB, error) {
+	q.Set("_txlock", "deferred")
+	return driver.Open(dsn(path, q), initConn)
 }
 
-var cacheOnce sync.Once
-
-// setupCompilationCache points the wazero runtime at an on-disk compilation
-// cache (<db dir>/wazero-cache, else <user cache dir>/session-index/wazero-cache)
-// so the sqlite wasm is compiled once, not on every process start. Failures
-// are non-fatal: the process continues uncached. It runs once, before the
-// first connection is opened.
-func setupCompilationCache(dbPath string) {
-	cacheOnce.Do(func() {
-		dir := ""
-		if dbPath != "" {
-			dir = filepath.Join(filepath.Dir(dbPath), "wazero-cache")
-		} else if uc, err := os.UserCacheDir(); err == nil {
-			dir = filepath.Join(uc, "session-index", "wazero-cache")
-		}
-		if dir == "" {
-			return
-		}
-		if err := os.MkdirAll(dir, dirMode); err != nil {
-			fmt.Fprintf(os.Stderr, "session-index: compilation cache disabled: %v\n", err)
-			return
-		}
-		cache, err := wazero.NewCompilationCacheWithDir(dir)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "session-index: compilation cache disabled: %v\n", err)
-			return
-		}
-		sqlite3.RuntimeConfig = baseConfig().WithCompilationCache(cache)
-	})
+func initConn(c *sqlite3.Conn) error {
+	if err := fts5.Register(c); err != nil {
+		return err
+	}
+	return registerVec0Stub(c)
 }
 
 // VecDim is the default embedding dimensionality of chunk_vec, used when an
@@ -79,8 +50,9 @@ type Store struct {
 // every platform.
 //
 // Windows used a rollback journal while the pinned SQLite driver had three
-// WAL defects there. go.mod
-// now replaces the driver with a fork of the same version that fixes them.
+// WAL defects there. Driver v0.38.2 includes the upstream fixes (the WAL
+// index is mapped into the SQLite memory on Windows, and the Adiantum VFS
+// locks blocks it rewrites partially), so no fork is needed.
 var JournalMode = journalMode(runtime.GOOS)
 
 func journalMode(goos string) string {
@@ -118,7 +90,6 @@ func OpenWith(path string, o Opts) (*Store, error) {
 	if err := prepareFiles(path); err != nil {
 		return nil, err
 	}
-	setupCompilationCache(path)
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(30000)")
 	q.Add("_pragma", "journal_mode("+JournalMode+")")
@@ -126,7 +97,7 @@ func OpenWith(path string, o Opts) (*Store, error) {
 	if key != "" {
 		withKey(q, key)
 	}
-	db, err := sql.Open("sqlite3", dsn(path, q))
+	db, err := openDB(path, q)
 	if err != nil {
 		return nil, redact(err, key)
 	}
@@ -157,7 +128,6 @@ func OpenReadOnly(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	setupCompilationCache("")
 	q := url.Values{}
 	q.Set("mode", "ro")
 	q.Add("_pragma", "busy_timeout(5000)")
@@ -165,7 +135,7 @@ func OpenReadOnly(path string) (*Store, error) {
 	if key != "" {
 		withKey(q, key)
 	}
-	db, err := sql.Open("sqlite3", dsn(path, q))
+	db, err := openDB(path, q)
 	if err != nil {
 		return nil, redact(err, key)
 	}

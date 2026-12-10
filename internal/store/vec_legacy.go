@@ -1,0 +1,472 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/ncruces/go-sqlite3"
+	"github.com/ncruces/go-sqlite3/driver"
+)
+
+// Archives written by earlier versions keep chunk_vec as a sqlite-vec "vec0"
+// virtual table. This build has no vec0 module: it reads those vectors
+// straight from the vec0 shadow tables (read-only opens, peers), and a
+// writable open converts the table once into the plain table of
+// CreateChunkVecSQL, copying every stored vector (nothing is re-embedded).
+//
+// The vec0 storage read here is that of sqlite-vec v0.1.6 (the version the
+// earlier builds embedded): for a table T,
+//   - T_chunks(chunk_id, size, validity, rowids): one row per chunk of `size`
+//     slots; bit i of validity marks slot i in use;
+//   - T_rowids(rowid, id, chunk_id, chunk_offset): the slot of every live row;
+//   - T_vector_chunks00(rowid = chunk_id, vectors): size*dims little-endian
+//     float32 values;
+//   - T_metadatachunksNN(rowid = chunk_id, data): metadata column NN, an
+//     int64 per slot for INTEGER, a 16-byte view per slot for TEXT (int32
+//     length, then the first 12 bytes);
+//   - T_metadatatextNN(rowid, data): the whole TEXT value when longer than 12
+//     bytes, keyed by the row's rowid.
+// A deleted row keeps its bytes in the chunk; only its validity bit and its
+// T_rowids row are removed, so live rows are found through T_rowids.
+
+// VecLayout is how an archive stores chunk_vec.
+type VecLayout int
+
+const (
+	// VecNone: no chunk_vec table.
+	VecNone VecLayout = iota
+	// VecTable: the plain table of CreateChunkVecSQL.
+	VecTable
+	// VecLegacy: the vec0 virtual table of earlier versions.
+	VecLegacy
+)
+
+var legacyVecRe = regexp.MustCompile(`(?is)^\s*CREATE\s+VIRTUAL\s+TABLE\b.*\bUSING\s+vec0\s*\(`)
+
+// vecLayout reads how chunk_vec is stored, with its DDL.
+func vecLayout(ctx context.Context, q Querier) (VecLayout, string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='chunk_vec'`)
+	if err != nil {
+		return 0, "", err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return VecNone, "", rows.Err()
+	}
+	var ddl sql.NullString
+	if err := rows.Scan(&ddl); err != nil {
+		return 0, "", err
+	}
+	if legacyVecRe.MatchString(ddl.String) {
+		return VecLegacy, ddl.String, nil
+	}
+	return VecTable, ddl.String, nil
+}
+
+// ChunkVecLayout reports how the archive behind db stores chunk_vec.
+func ChunkVecLayout(ctx context.Context, db Querier) (VecLayout, error) {
+	l, _, err := vecLayout(ctx, db)
+	return l, err
+}
+
+const (
+	metaText = iota
+	metaInteger
+)
+
+type legacyCol struct {
+	name string
+	kind int
+}
+
+// legacyDef is the part of a vec0 definition this reader supports: one
+// float32 vector column and TEXT/INTEGER metadata columns, in order.
+type legacyDef struct {
+	dims int
+	meta []legacyCol
+}
+
+var (
+	legacyVecColRe  = regexp.MustCompile(`(?i)^\w+\s+float\[(\d+)\]$`)
+	legacyMetaColRe = regexp.MustCompile(`(?i)^(\w+)\s+(text|integer|int)$`)
+)
+
+func parseLegacyDef(ddl string) (legacyDef, error) {
+	var d legacyDef
+	open := strings.Index(ddl, "(")
+	end := strings.LastIndex(ddl, ")")
+	if open < 0 || end < open {
+		return d, fmt.Errorf("unreadable vec0 definition: %s", ddl)
+	}
+	for _, part := range strings.Split(ddl[open+1:end], ",") {
+		part = strings.Join(strings.Fields(part), " ")
+		if m := legacyVecColRe.FindStringSubmatch(part); m != nil && d.dims == 0 {
+			d.dims, _ = strconv.Atoi(m[1])
+			continue
+		}
+		if m := legacyMetaColRe.FindStringSubmatch(part); m != nil {
+			k := metaText
+			if !strings.EqualFold(m[2], "text") {
+				k = metaInteger
+			}
+			d.meta = append(d.meta, legacyCol{name: strings.ToLower(m[1]), kind: k})
+			continue
+		}
+		return d, fmt.Errorf("unsupported vec0 column %q in %s", part, ddl)
+	}
+	if d.dims <= 0 {
+		return d, fmt.Errorf("no float vector column in %s", ddl)
+	}
+	return d, nil
+}
+
+type legacyPos struct {
+	id, off int64
+}
+
+// scanLegacy calls fn for every live row of a vec0 chunk_vec, read from its
+// shadow tables through q (use one transaction for a consistent snapshot).
+func scanLegacy(ctx context.Context, q Querier, ddl string, f VecFilter, fn func(*VecRow) error) error {
+	def, err := parseLegacyDef(ddl)
+	if err != nil {
+		return err
+	}
+	if f.Dims > 0 && f.Dims != def.dims {
+		return fmt.Errorf("vector size %d, chunk_vec stores %d", f.Dims, def.dims)
+	}
+	wantMeta := f.Meta || f.Project != "" || f.Kind != "" || f.Role != "" || f.Since != 0
+	colIdx := map[string]int{}
+	for i, c := range def.meta {
+		colIdx[c.name] = i
+	}
+	for _, n := range []string{"session_id", "project", "kind", "role", "ts"} {
+		if _, ok := colIdx[n]; !ok && wantMeta {
+			return fmt.Errorf("vec0 chunk_vec has no %s column", n)
+		}
+	}
+
+	byChunk := map[int64][]legacyPos{}
+	if err := eachRow(ctx, q, `SELECT rowid, chunk_id, chunk_offset FROM chunk_vec_rowids`, nil, func(r *sql.Rows) error {
+		var p legacyPos
+		var chunk int64
+		if err := r.Scan(&p.id, &chunk, &p.off); err != nil {
+			return err
+		}
+		if f.IDs != nil && !f.IDs[p.id] {
+			return nil
+		}
+		byChunk[chunk] = append(byChunk[chunk], p)
+		return nil
+	}); err != nil {
+		return err
+	}
+	long := make([]map[int64]string, len(def.meta))
+	if wantMeta {
+		for i, c := range def.meta {
+			if c.kind != metaText {
+				continue
+			}
+			m := map[int64]string{}
+			if err := eachRow(ctx, q, fmt.Sprintf(`SELECT rowid, data FROM chunk_vec_metadatatext%02d`, i), nil, func(r *sql.Rows) error {
+				var id int64
+				var s sql.NullString
+				if err := r.Scan(&id, &s); err != nil {
+					return err
+				}
+				m[id] = s.String
+				return nil
+			}); err != nil {
+				return err
+			}
+			long[i] = m
+		}
+	}
+
+	type chunk struct {
+		id, size int64
+		validity []byte
+	}
+	var chunks []chunk
+	if err := eachRow(ctx, q, `SELECT chunk_id, size, validity FROM chunk_vec_chunks ORDER BY chunk_id`, nil, func(r *sql.Rows) error {
+		var c chunk
+		if err := r.Scan(&c.id, &c.size, &c.validity); err != nil {
+			return err
+		}
+		chunks = append(chunks, c)
+		return nil
+	}); err != nil {
+		return err
+	}
+	seen := 0
+	vbytes := int64(def.dims) * 4
+	row := &VecRow{}
+	for _, c := range chunks {
+		pos := byChunk[c.id]
+		if len(pos) == 0 {
+			continue
+		}
+		seen += len(pos)
+		vectors, err := blobByRowid(ctx, q, `chunk_vec_vector_chunks00`, "vectors", c.id)
+		if err != nil {
+			return err
+		}
+		if int64(len(vectors)) < c.size*vbytes {
+			return fmt.Errorf("vec0 chunk %d: %d vector bytes, want %d", c.id, len(vectors), c.size*vbytes)
+		}
+		metas := make([][]byte, len(def.meta))
+		if wantMeta {
+			for i := range def.meta {
+				if metas[i], err = blobByRowid(ctx, q, fmt.Sprintf(`chunk_vec_metadatachunks%02d`, i), "data", c.id); err != nil {
+					return err
+				}
+			}
+		}
+		for _, p := range pos {
+			if p.off < 0 || p.off >= c.size || int64(len(c.validity)) <= p.off/8 || c.validity[p.off/8]&(1<<(p.off%8)) == 0 {
+				return fmt.Errorf("vec0 row %d: slot %d of chunk %d is not marked in use", p.id, p.off, c.id)
+			}
+			*row = VecRow{ID: p.id, Embedding: vectors[p.off*vbytes : (p.off+1)*vbytes]}
+			if wantMeta {
+				vals := make([]string, len(def.meta))
+				ints := make([]int64, len(def.meta))
+				for i, col := range def.meta {
+					b := metas[i]
+					switch col.kind {
+					case metaInteger:
+						if int64(len(b)) < (p.off+1)*8 {
+							return fmt.Errorf("vec0 metadata %s of chunk %d is short", col.name, c.id)
+						}
+						ints[i] = int64(binary.LittleEndian.Uint64(b[p.off*8:]))
+					case metaText:
+						if int64(len(b)) < (p.off+1)*16 {
+							return fmt.Errorf("vec0 metadata %s of chunk %d is short", col.name, c.id)
+						}
+						v := b[p.off*16 : (p.off+1)*16]
+						n := int(int32(binary.LittleEndian.Uint32(v)))
+						switch {
+						case n < 0:
+							return fmt.Errorf("vec0 row %d: bad %s length %d", p.id, col.name, n)
+						case n <= 12:
+							vals[i] = string(v[4 : 4+n])
+						default:
+							s, ok := long[i][p.id]
+							if !ok || len(s) != n {
+								return fmt.Errorf("vec0 row %d: %s text missing", p.id, col.name)
+							}
+							vals[i] = s
+						}
+					}
+				}
+				row.SessionID = vals[colIdx["session_id"]]
+				row.Project = vals[colIdx["project"]]
+				row.Kind = vals[colIdx["kind"]]
+				row.Role = vals[colIdx["role"]]
+				row.TS = ints[colIdx["ts"]]
+				if !f.match(row) {
+					continue
+				}
+			}
+			if err := fn(row); err != nil {
+				return err
+			}
+		}
+	}
+	total := 0
+	for _, p := range byChunk {
+		total += len(p)
+	}
+	if seen != total {
+		return fmt.Errorf("vec0 chunk_vec: %d rows point at missing chunks", total-seen)
+	}
+	return nil
+}
+
+func blobByRowid(ctx context.Context, q Querier, table, col string, rowid int64) ([]byte, error) {
+	var b []byte
+	found := false
+	err := eachRow(ctx, q, `SELECT `+col+` FROM `+table+` WHERE rowid = ?`, []any{rowid}, func(r *sql.Rows) error {
+		found = true
+		return r.Scan(&b)
+	})
+	if err == nil && !found {
+		err = fmt.Errorf("%s has no row %d", table, rowid)
+	}
+	return b, err
+}
+
+func eachRow(ctx context.Context, q Querier, query string, args []any, fn func(*sql.Rows) error) error {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := fn(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// vecDigest is an order-independent checksum of chunk_vec rows.
+type vecDigest struct {
+	n   int
+	sum [4]uint64
+}
+
+func (d *vecDigest) add(r *VecRow) {
+	h := sha256.New()
+	fmt.Fprintf(h, "%d\x00%s\x00%s\x00%s\x00%s\x00%d\x00", r.ID, r.SessionID, r.Project, r.Kind, r.Role, r.TS)
+	h.Write(r.Embedding)
+	s := h.Sum(nil)
+	for i := range d.sum {
+		d.sum[i] += binary.LittleEndian.Uint64(s[i*8:])
+	}
+	d.n++
+}
+
+var legacyShadowRe = regexp.MustCompile(`^chunk_vec_(info|chunks|rowids|auxiliary|vector_chunks\d\d|metadatachunks\d\d|metadatatext\d\d)$`)
+
+// migrateLegacyVec converts a vec0 chunk_vec into the plain table, in one
+// IMMEDIATE transaction: every live vector and its metadata is copied, the
+// copy is checked (row count and checksum against the vec0 rows), then the
+// vec0 table and its shadow tables are dropped. A failure leaves the archive
+// as it was.
+func migrateLegacyVec(db *sql.DB) error {
+	ctx := context.Background()
+	if l, _, err := vecLayout(ctx, db); err != nil || l != VecLegacy {
+		return err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return err
+	}
+	done := false
+	defer func() {
+		if !done {
+			conn.ExecContext(ctx, `ROLLBACK`)
+		}
+	}()
+	// Another process may have converted it while this one waited for the lock.
+	l, ddl, err := vecLayout(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if l != VecLegacy {
+		done = true
+		_, err := conn.ExecContext(ctx, `COMMIT`)
+		return err
+	}
+	def, err := parseLegacyDef(ddl)
+	if err != nil {
+		return err
+	}
+	create := strings.Replace(CreateChunkVecSQL(def.dims), "chunk_vec(", "chunk_vec_v2(", 1)
+	if _, err := conn.ExecContext(ctx, create); err != nil {
+		return err
+	}
+	stmt, err := conn.PrepareContext(ctx, `INSERT INTO chunk_vec_v2(id, embedding, session_id, project, kind, role, ts) VALUES (?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	var src vecDigest
+	err = scanLegacy(ctx, conn, ddl, VecFilter{Meta: true}, func(r *VecRow) error {
+		src.add(r)
+		_, err := stmt.ExecContext(ctx, r.ID, r.Embedding, r.SessionID, r.Project, r.Kind, r.Role, r.TS)
+		return err
+	})
+	stmt.Close()
+	if err != nil {
+		return err
+	}
+	var live int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM chunk_vec_rowids`).Scan(&live); err != nil {
+		return err
+	}
+	var dst vecDigest
+	if err := scanTable(ctx, conn, "chunk_vec_v2", VecFilter{}, func(r *VecRow) error { dst.add(r); return nil }); err != nil {
+		return err
+	}
+	if src.n != live || dst != src {
+		return fmt.Errorf("copy check failed: %d live vec0 rows, %d read, %d copied (checksums equal: %v)", live, src.n, dst.n, dst.sum == src.sum)
+	}
+
+	var shadows []string
+	if err := eachRow(ctx, conn, `SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'chunk\_vec\_%' ESCAPE '\'`, nil, func(r *sql.Rows) error {
+		var n string
+		if err := r.Scan(&n); err != nil {
+			return err
+		}
+		if legacyShadowRe.MatchString(n) {
+			shadows = append(shadows, n)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	err = conn.Raw(func(dc any) error {
+		c := dc.(driver.Conn).Raw()
+		vec0Drop.Store(c, struct{}{})
+		defer vec0Drop.Delete(c)
+		return c.Exec(`DROP TABLE chunk_vec`)
+	})
+	if err != nil {
+		return fmt.Errorf("drop the vec0 table: %w", err)
+	}
+	for _, n := range shadows {
+		if _, err := conn.ExecContext(ctx, `DROP TABLE "`+n+`"`); err != nil {
+			return err
+		}
+	}
+	if _, err := conn.ExecContext(ctx, `ALTER TABLE chunk_vec_v2 RENAME TO chunk_vec`); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return err
+	}
+	done = true
+	fmt.Fprintf(os.Stderr, "session-index: converted %d vectors from the vec0 chunk_vec table to a plain table (copied, not re-embedded)\n", src.n)
+	return nil
+}
+
+// The vec0 module stub. Every connection registers it, so that a vec0
+// chunk_vec can be dropped once its vectors are copied: DROP TABLE on a
+// virtual table needs its module. It is usable only by the connection that
+// migrateLegacyVec marks for the DROP; elsewhere it refuses, as a missing
+// module would, with a hint instead of "no such module".
+
+var vec0Drop sync.Map // *sqlite3.Conn -> struct{}
+
+var errLegacyVec0 = errors.New("chunk_vec is a vec0 table from an earlier version; open the archive for writing once (for example `session-index sweep`) to convert it")
+
+type vec0Stub struct{}
+
+func vec0StubConnect(c *sqlite3.Conn, _, _, _ string, _ ...string) (vec0Stub, error) {
+	if _, ok := vec0Drop.Load(c); !ok {
+		return vec0Stub{}, errLegacyVec0
+	}
+	return vec0Stub{}, c.DeclareVTab(`CREATE TABLE x(embedding, session_id, project, kind, role, ts)`)
+}
+
+func (vec0Stub) BestIndex(*sqlite3.IndexInfo) error { return errLegacyVec0 }
+func (vec0Stub) Open() (sqlite3.VTabCursor, error)  { return nil, errLegacyVec0 }
+
+// Destroy leaves the shadow tables to migrateLegacyVec.
+func (vec0Stub) Destroy() error { return nil }
+
+func registerVec0Stub(c *sqlite3.Conn) error {
+	return sqlite3.CreateModule(c, "vec0", vec0StubConnect, vec0StubConnect)
+}
