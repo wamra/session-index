@@ -200,15 +200,24 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	return 0
 }
 
+// afterSearchOpenFailed is a test seam in openSearchStore.
+var afterSearchOpenFailed func()
+
 // openSearchStore opens the own archive read-only. Only an archive that
 // predates the profile columns is opened for writing, once, to migrate it.
 func openSearchStore(errw io.Writer) (*store.Store, error) {
 	st, err := store.OpenReadOnly(dbPath())
 	if err != nil {
+		if afterSearchOpenFailed != nil {
+			afterSearchOpenFailed()
+		}
 		if _, serr := os.Stat(dbPath()); serr != nil {
 			return openStore() // no archive yet: create an empty one as before
 		}
-		return nil, err
+		// Another process may have created it between the open and the check.
+		if st, err = store.OpenReadOnly(dbPath()); err != nil {
+			return nil, err
+		}
 	}
 	f, _ := store.HasColumn(st.DB(), "files", "profile")
 	s, _ := store.HasColumn(st.DB(), "sessions", "profile")

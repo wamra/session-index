@@ -14,6 +14,11 @@ case "$(uname -m)" in
   x86_64|AMD64|amd64) arch=amd64 ;;
   *) arch= ;;
 esac
+# On Windows ARM an x64 shell reports x86_64 and runs emulated; only the system
+# name says ARM64. Run the native binary there.
+if [ "$os" = windows ]; then
+  case "$(uname -s)" in *-ARM64) arch=arm64 ;; esac
+fi
 if [ -n "$os" ] && [ -n "$arch" ]; then
   bin="$dir/session-index-$os-$arch"
   [ "$os" = windows ] && bin="$bin.exe"
