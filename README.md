@@ -29,6 +29,8 @@ Restart Claude Code (or run `/reload-plugins`). The tools and hints are a mod, t
 | Disable / enable | `claude plugin disable session-index@wammy-plugins` / `claude plugin enable session-index@wammy-plugins` |
 | Uninstall | `claude plugin uninstall session-index@wammy-plugins` |
 
+**Upgrading to 2.0.** Update every machine that shares or peers an archive. 2.0 fixes two database driver bugs that could corrupt an encrypted archive under many parallel sessions, and converts the stored vectors once, on the first write, without re-embedding. The file grows until the next `VACUUM`. A machine still on 1.x keeps full-text search and archiving on a converted archive, but its vector and hybrid search fail. Run `session-index doctor` after upgrading; if it reports a failed integrity check, run `session-index repair`.
+
 Uninstalling removes the plugin and its stored options. The archive is yours and stays, by default in `~/.claude/cache/session-archive/` (or `~/.index/` on a new install). Delete that folder to remove it. Run `session-index doctor` (while the plugin is enabled, Claude can run it from the Bash tool) to check the archive and the hooks.
 
 Semantic search needs Ollama with `embeddinggemma`, or another provider set in `~/.config/session-index/config.json`. Without one, search falls back to full text.
