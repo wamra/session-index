@@ -11,10 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/ncruces/go-sqlite3"
-	"github.com/ncruces/go-sqlite3/driver"
 )
 
 // Archives written by earlier versions keep chunk_vec as a sqlite-vec "vec0"
@@ -397,7 +395,7 @@ func migrateLegacyVec(db *sql.DB) error {
 		return err
 	}
 	var dst vecDigest
-	if err := scanTable(ctx, conn, "chunk_vec_v2", VecFilter{}, func(r *VecRow) error { dst.add(r); return nil }); err != nil {
+	if err := scanTable(ctx, conn, "chunk_vec_v2", VecFilter{Meta: true}, func(r *VecRow) error { dst.add(r); return nil }); err != nil {
 		return err
 	}
 	if src.n != live || dst != src {
@@ -417,13 +415,7 @@ func migrateLegacyVec(db *sql.DB) error {
 	}); err != nil {
 		return err
 	}
-	err = conn.Raw(func(dc any) error {
-		c := dc.(driver.Conn).Raw()
-		vec0Drop.Store(c, struct{}{})
-		defer vec0Drop.Delete(c)
-		return c.Exec(`DROP TABLE chunk_vec`)
-	})
-	if err != nil {
+	if _, err := conn.ExecContext(ctx, `DROP TABLE chunk_vec`); err != nil {
 		return fmt.Errorf("drop the vec0 table: %w", err)
 	}
 	for _, n := range shadows {
@@ -443,30 +435,30 @@ func migrateLegacyVec(db *sql.DB) error {
 }
 
 // The vec0 module stub. Every connection registers it, so that a vec0
-// chunk_vec can be dropped once its vectors are copied: DROP TABLE on a
-// virtual table needs its module. It is usable only by the connection that
-// migrateLegacyVec marks for the DROP; elsewhere it refuses, as a missing
-// module would, with a hint instead of "no such module".
-
-var vec0Drop sync.Map // *sqlite3.Conn -> struct{}
+// chunk_vec of an earlier version can be connected: PRAGMA integrity_check
+// (run on every copy by encrypt, decrypt and publish) connects every virtual
+// table, and DROP TABLE needs the module. Queries on the stub fail with a
+// hint instead of "no such module", and creating a vec0 table is refused.
+// Its Destroy leaves the shadow tables alone (migrateLegacyVec drops them
+// after copying), so a DROP outside the conversion loses no vector.
+// (Destroy must not fail: the driver releases the table on any Destroy.)
 
 var errLegacyVec0 = errors.New("chunk_vec is a vec0 table from an earlier version; open the archive for writing once (for example `session-index sweep`) to convert it")
 
 type vec0Stub struct{}
 
 func vec0StubConnect(c *sqlite3.Conn, _, _, _ string, _ ...string) (vec0Stub, error) {
-	if _, ok := vec0Drop.Load(c); !ok {
-		return vec0Stub{}, errLegacyVec0
-	}
 	return vec0Stub{}, c.DeclareVTab(`CREATE TABLE x(embedding, session_id, project, kind, role, ts)`)
+}
+
+func vec0StubCreate(*sqlite3.Conn, string, string, string, ...string) (vec0Stub, error) {
+	return vec0Stub{}, errLegacyVec0
 }
 
 func (vec0Stub) BestIndex(*sqlite3.IndexInfo) error { return errLegacyVec0 }
 func (vec0Stub) Open() (sqlite3.VTabCursor, error)  { return nil, errLegacyVec0 }
-
-// Destroy leaves the shadow tables to migrateLegacyVec.
-func (vec0Stub) Destroy() error { return nil }
+func (vec0Stub) Destroy() error                     { return nil }
 
 func registerVec0Stub(c *sqlite3.Conn) error {
-	return sqlite3.CreateModule(c, "vec0", vec0StubConnect, vec0StubConnect)
+	return sqlite3.CreateModule(c, "vec0", vec0StubCreate, vec0StubConnect)
 }

@@ -8,7 +8,8 @@ import (
 )
 
 // VecRow is one chunk_vec row. Embedding holds the little-endian float32
-// vector and is only valid during the callback that receives it.
+// vector and is only valid during the callback that receives it. The
+// metadata fields are filled when a filter or VecFilter.Meta asks for them.
 type VecRow struct {
 	ID        int64
 	Embedding []byte
@@ -63,7 +64,12 @@ func ScanVectors(ctx context.Context, q Querier, f VecFilter, fn func(*VecRow) e
 }
 
 func scanTable(ctx context.Context, q Querier, table string, f VecFilter, fn func(*VecRow) error) error {
+	// Without filters or Meta only the vectors are read (faster on a large table).
+	withMeta := f.Meta || f.Project != "" || f.Kind != "" || f.Role != "" || f.Since != 0
 	base := `SELECT id, embedding, session_id, project, kind, role, ts FROM ` + table
+	if !withMeta {
+		base = `SELECT id, embedding FROM ` + table
+	}
 	var where []string
 	var args []any
 	for _, c := range []struct{ col, v string }{{"project", f.Project}, {"kind", f.Kind}, {"role", f.Role}} {
@@ -90,6 +96,13 @@ func scanTable(ctx context.Context, q Querier, table string, f VecFilter, fn fun
 			var emb sql.RawBytes
 			var sid, proj, kind, role sql.NullString
 			var ts sql.NullInt64
+			if !withMeta {
+				if err := r.Scan(&row.ID, &emb); err != nil {
+					return err
+				}
+				row.Embedding = emb
+				return fn(row)
+			}
 			if err := r.Scan(&row.ID, &emb, &sid, &proj, &kind, &role, &ts); err != nil {
 				return err
 			}

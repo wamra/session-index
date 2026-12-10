@@ -178,3 +178,95 @@ func TestLegacyVec0ConversionRollsBackOnBadShadowData(t *testing.T) {
 		t.Fatalf("rowids %d %v", n, err)
 	}
 }
+
+// Encrypting, and publishing a snapshot of, an archive that still has the
+// vec0 table must work without the vec0 module and keep every vector.
+func TestLegacyVec0ArchiveEncryptsAndSnapshots(t *testing.T) {
+	path := legacyArchive(t)
+	_, key := newKey(t, path)
+	if _, err := Encrypt(context.Background(), path, key, fast); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := Sniff(path); s != FileOpaque {
+		t.Fatal("not encrypted")
+	}
+	dst := filepath.Join(t.TempDir(), "replica.sqlite")
+	if _, err := Snapshot(context.Background(), path, dst, SnapshotOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{path, dst} {
+		ro, err := OpenReadOnly(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l, _ := ChunkVecLayout(context.Background(), ro.DB()); l != VecLegacy {
+			t.Fatalf("%s: layout %v", p, l)
+		}
+		n, d := vecRowsDigest(t, ro.DB(), VecFilter{})
+		ro.Close()
+		if n != legacyRows || d != legacyDigest {
+			t.Fatalf("%s: %d rows digest %s", p, n, d)
+		}
+	}
+}
+
+// Outside the conversion the vec0 table can be connected (integrity_check)
+// but not queried, and no new vec0 table can be created.
+func TestLegacyVec0StubRefusesQueries(t *testing.T) {
+	path := legacyArchive(t)
+	db, err := openDB(path, map[string][]string{"_pragma": {"busy_timeout(2000)"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var ic string
+	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&ic); err != nil || ic != "ok" {
+		t.Fatalf("integrity %q %v", ic, err)
+	}
+	for _, q := range []string{`DELETE FROM chunk_vec`, `SELECT rowid FROM chunk_vec LIMIT 1`,
+		`CREATE VIRTUAL TABLE v2 USING vec0(embedding float[4])`} {
+		if _, err := db.Exec(q); err == nil {
+			t.Fatalf("%s succeeded", q)
+		}
+	}
+	// the connection stays usable after the refusals
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM chunk_vec_rowids`).Scan(&n); err != nil || n != legacyRows {
+		t.Fatalf("rowids %d %v", n, err)
+	}
+	if _, err := db.Exec(`SELECT rowid FROM chunk_vec LIMIT 1`); err == nil || !strings.Contains(err.Error(), "convert") {
+		t.Fatalf("second query: %v", err)
+	}
+}
+
+// Several writers opening an unconverted archive at once: one converts, the
+// others wait for its transaction and find nothing left to do.
+func TestLegacyVec0ConcurrentOpens(t *testing.T) {
+	path := legacyArchive(t)
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		go func() {
+			st, err := Open(path)
+			if err == nil {
+				err = st.Close()
+			}
+			errs <- err
+		}()
+	}
+	for i := 0; i < 4; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ro, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if l, _ := ChunkVecLayout(context.Background(), ro.DB()); l != VecTable {
+		t.Fatalf("layout %v", l)
+	}
+	if n, d := vecRowsDigest(t, ro.DB(), VecFilter{}); n != legacyRows || d != legacyDigest {
+		t.Fatalf("%d rows digest %s", n, d)
+	}
+}
