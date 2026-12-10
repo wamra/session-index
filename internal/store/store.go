@@ -253,53 +253,46 @@ func MigrateWith(db *sql.DB, o Opts) error {
 	if err := ensureVec(db, o); err != nil {
 		return err
 	}
-	ok, err := HasColumn(db, "files", "mode")
-	if err != nil {
+	if err := addColumn(db, "files", "mode", "INTEGER"); err != nil {
 		return err
-	}
-	if !ok {
-		if _, err := db.Exec(`ALTER TABLE files ADD COLUMN mode INTEGER`); err != nil {
-			return err
-		}
 	}
 	for _, col := range []string{"failed_at", "fail_reason", "next_retry_at"} {
-		has, err := HasColumn(db, "assets", col)
-		if err != nil {
+		if err := addColumn(db, "assets", col, "TEXT"); err != nil {
 			return err
 		}
-		if !has {
-			if _, err := db.Exec(`ALTER TABLE assets ADD COLUMN ` + col + ` TEXT`); err != nil {
-				return err
-			}
-		}
 	}
-	ok, err = HasColumn(db, "summaries", "change_id")
-	if err != nil {
+	if err := addColumn(db, "summaries", "change_id", "INTEGER NULL REFERENCES file_changes(id)"); err != nil {
 		return err
-	}
-	if !ok {
-		if _, err := db.Exec(`ALTER TABLE summaries ADD COLUMN change_id INTEGER NULL REFERENCES file_changes(id)`); err != nil {
-			return err
-		}
 	}
 	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS summaries_change ON summaries(change_id)`); err != nil {
 		return err
 	}
 	for _, t := range []string{"files", "sessions"} {
-		ok, err := HasColumn(db, t, "profile")
-		if err != nil {
+		if err := addColumn(db, t, "profile", "TEXT"); err != nil {
 			return err
-		}
-		if !ok {
-			if _, err := db.Exec(`ALTER TABLE ` + t + ` ADD COLUMN profile TEXT`); err != nil {
-				return err
-			}
 		}
 		if profile != "" {
 			if _, err := db.Exec(`UPDATE `+t+` SET profile=? WHERE profile IS NULL`, profile); err != nil {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// addColumn adds col to table unless it is there. Another process opening
+// the archive at the same time may add it between the check and the ALTER
+// (parallel hooks on a new archive); that is not an error.
+func addColumn(db *sql.DB, table, col, decl string) error {
+	ok, err := HasColumn(db, table, col)
+	if err != nil || ok {
+		return err
+	}
+	if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + decl); err != nil {
+		if ok, herr := HasColumn(db, table, col); herr == nil && ok {
+			return nil
+		}
+		return err
 	}
 	return nil
 }

@@ -72,8 +72,9 @@ func TestStressPlaintext(t *testing.T) { runStress(t, stressModeFromEnv(t), fals
 
 func TestStressEncrypted(t *testing.T) { runStress(t, stressModeFromEnv(t), true) }
 
-// corruptRE matches what a damaged archive or a crashed process prints.
-var corruptRE = regexp.MustCompile(`(?i)malformed|not a database|SQLITE_CORRUPT|SQLITE_PROTOCOL|disk I/O error|panic|fatal error`)
+// corruptRE matches what a damaged archive, a crashed process or a failing
+// statement (SQL logic error) prints.
+var corruptRE = regexp.MustCompile(`(?i)malformed|not a database|SQLITE_CORRUPT|SQLITE_PROTOCOL|disk I/O error|SQL logic error|panic|fatal error`)
 
 type stressProc struct {
 	cmd    *exec.Cmd
