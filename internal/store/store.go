@@ -231,13 +231,15 @@ func Migrate(db *sql.DB) error { return MigrateWith(db, Opts{}) }
 func MigrateProfile(db *sql.DB, profile string) error { return MigrateWith(db, Opts{Profile: profile}) }
 
 // MigrateWith applies the schema and column migrations, creates chunk_vec
-// (new archives), validates the vector size and normalizes the legacy
-// embedder fingerprint, as described by o.
+// (new archives), validates the vector size, normalizes the legacy
+// embedder fingerprint and rebuilds the FTS5 tables of an archive written by
+// an earlier version (fts_nul.go), as described by o.
 func MigrateWith(db *sql.DB, o Opts) error {
 	profile := o.Profile
-	var hadUsage int
+	var hadUsage, hadTables int
 	// A database without sqlite_master rows yet (brand new) scans 0 here.
 	_ = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='usage'`).Scan(&hadUsage)
+	_ = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table'`).Scan(&hadTables)
 	if _, err := db.Exec(schemaSQL); err != nil {
 		return err
 	}
@@ -251,6 +253,9 @@ func MigrateWith(db *sql.DB, o Opts) error {
 		}
 	}
 	if err := ensureVec(db, o); err != nil {
+		return err
+	}
+	if err := ensureFTSRebuilt(db, o, hadTables == 0); err != nil {
 		return err
 	}
 	if err := addColumn(db, "files", "mode", "INTEGER"); err != nil {

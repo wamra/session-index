@@ -51,7 +51,6 @@ func RederiveDims(ctx context.Context, st *store.Store, fingerprint string, dims
 		`UPDATE summaries SET change_id=NULL WHERE change_id IS NOT NULL`,
 		`DELETE FROM tool_outputs`,
 		`DELETE FROM file_changes`,
-		`DELETE FROM file_fts`,
 	} {
 		if _, err := conn.ExecContext(ctx, q); err != nil {
 			return 0, fmt.Errorf("%s: %w", q, err)
@@ -61,11 +60,16 @@ func RederiveDims(ctx context.Context, st *store.Store, fingerprint string, dims
 		`DELETE FROM messages`,
 		`INSERT INTO chunk_fts(chunk_fts) VALUES('delete-all')`,
 		`DELETE FROM chunks`,
-		`DELETE FROM tool_fts`,
 		`DELETE FROM sessions`,
 	} {
 		if _, err := conn.ExecContext(ctx, q); err != nil {
 			return 0, fmt.Errorf("%s: %w", q, err)
+		}
+	}
+	// Emptied without tokenizing each row (store.ClearFTS).
+	for _, t := range []string{"file_fts", "tool_fts"} {
+		if err := store.ClearFTS(ctx, conn, t); err != nil {
+			return 0, err
 		}
 	}
 	if err := store.ResetChunkVec(ctx, conn, dims); err != nil {

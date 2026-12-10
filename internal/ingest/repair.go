@@ -17,7 +17,8 @@ type RepairReport struct {
 
 // Repair deletes derived rows (messages, chunks with their chunk_vec rows,
 // tool_fts) whose record is missing or superseded, recomputes the affected
-// sessions, then rebuilds every FTS5 table (chunk_fts, tool_fts, asset_fts, file_fts and any added later) from its content, all in
+// sessions, then rebuilds every FTS5 table (chunk_fts, tool_fts, asset_fts, file_fts and any added later) from its content
+// (store.RebuildFTS, which also replaces NUL bytes in the indexed text), all in
 // one BEGIN IMMEDIATE transaction. records and files are never touched and
 // nothing is embedded. Callers should hold the embed lock.
 func Repair(ctx context.Context, st *store.Store) (RepairReport, error) {
@@ -59,6 +60,20 @@ func Repair(ctx context.Context, st *store.Store) (RepairReport, error) {
 	}
 
 	del := func(dst *int64, q string) error {
+		for _, t := range []string{"file_fts", "tool_fts"} {
+			// FTS rows a 1.x build indexed with a NUL byte cannot be deleted
+			// before the rebuild below: DeleteFTS leaves them to it.
+			if cond, ok := strings.CutPrefix(q, `DELETE FROM `+t+` WHERE `); ok {
+				n, err := store.DeleteFTS(ctx, conn, t, cond)
+				if err != nil {
+					return fmt.Errorf("%s: %w", q, err)
+				}
+				if dst != nil {
+					*dst += n
+				}
+				return nil
+			}
+		}
 		if vc, ok := strings.CutPrefix(q, `DELETE FROM chunk_vec WHERE `); ok {
 			n, err := store.DeleteVecs(ctx, conn, vc)
 			if err != nil {
@@ -106,14 +121,10 @@ func Repair(ctx context.Context, st *store.Store) (RepairReport, error) {
 		}
 	}
 	rep.Sessions = len(sids)
-	fts, err := store.FTSTables(ctx, conn)
-	if err != nil {
+	// Rebuilds every FTS5 table over NUL-free text, applying the deletes left
+	// above, and marks the archive (store.FTSRebuiltKey).
+	if err := store.RebuildFTS(ctx, conn); err != nil {
 		return rep, err
-	}
-	for _, tbl := range fts {
-		if err := store.FTSCommand(ctx, conn, tbl, "rebuild"); err != nil {
-			return rep, err
-		}
 	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return rep, err

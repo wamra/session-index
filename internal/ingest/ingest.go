@@ -373,18 +373,24 @@ func supersede(ctx context.Context, tx execer, fileID int64) error {
 		if _, err := store.DeleteVecs(ctx, tx, `rowid=?`, c.id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO chunk_fts(chunk_fts, rowid, text) VALUES('delete', ?, ?)`, c.id, c.text); err != nil {
+		if err := store.DeleteChunkFTS(ctx, tx, c.id, c.text); err != nil {
 			return err
 		}
 	}
+	// FTS rows go through store.DeleteFTS: a row the 1.x engine indexed with a
+	// NUL byte cannot be deleted by this one before the FTS rebuild.
+	if _, err := store.DeleteFTS(ctx, tx, "file_fts", `change_id IN (SELECT id FROM file_changes WHERE record_id IN (`+live+`))`, fileID); err != nil {
+		return err
+	}
+	if _, err := store.DeleteFTS(ctx, tx, "tool_fts", `record_id IN (`+live+`)`, fileID); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM tool_outputs WHERE record_id IN (` + live + `)`,
-		`DELETE FROM file_fts WHERE change_id IN (SELECT id FROM file_changes WHERE record_id IN (` + live + `))`,
 		`DELETE FROM summaries WHERE change_id IN (SELECT id FROM file_changes WHERE record_id IN (` + live + `))`,
 		`DELETE FROM summaries WHERE record_id IN (` + live + `)`,
 		`DELETE FROM file_changes WHERE record_id IN (` + live + `)`,
 		`DELETE FROM chunks WHERE record_id IN (` + live + `)`,
-		`DELETE FROM tool_fts WHERE record_id IN (` + live + `)`,
 		`DELETE FROM messages WHERE record_id IN (` + live + `)`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, fileID); err != nil {
@@ -582,6 +588,7 @@ func (s *stmts) derive(ctx context.Context, info paths.Info, recID int64, rec js
 	}
 	n := 0
 	for i, c := range chunkTexts(m.Texts) {
+		c = store.FTSText(c) // chunks.text is what chunk_fts indexes
 		cr, err := s.chunk.ExecContext(ctx, recID, info.SessionID, info.Kind, role, nullStr(rec.Timestamp), i, c)
 		if err != nil {
 			return n, err
@@ -613,7 +620,7 @@ func (s *stmts) deriveExtras(ctx context.Context, info paths.Info, recID int64, 
 			if err != nil {
 				return err
 			}
-			if _, err := s.ffts.ExecContext(ctx, fc.FilePath, cid); err != nil {
+			if _, err := s.ffts.ExecContext(ctx, store.FTSText(fc.FilePath), cid); err != nil {
 				return err
 			}
 		}
@@ -640,7 +647,7 @@ func (s *stmts) deriveExtras(ctx context.Context, info paths.Info, recID int64, 
 }
 
 func (s *stmts) insertTool(ctx context.Context, text string, recID int64) error {
-	_, err := s.tfts.ExecContext(ctx, truncBytes(text, maxToolBytes), recID)
+	_, err := s.tfts.ExecContext(ctx, store.FTSText(truncBytes(text, maxToolBytes)), recID)
 	return err
 }
 

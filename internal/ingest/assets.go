@@ -186,11 +186,11 @@ func archiveAssetNow(ctx context.Context, st *store.Store, path string, info pat
 	if err = conn.QueryRowContext(ctx, `SELECT id FROM assets WHERE path=?`, path).Scan(&id); err != nil {
 		return res, err
 	}
-	if _, err = conn.ExecContext(ctx, `DELETE FROM asset_fts WHERE asset_id=?`, id); err != nil {
+	if _, err = store.DeleteFTS(ctx, conn, "asset_fts", `asset_id=?`, id); err != nil {
 		return res, err
 	}
 	if IsTextAsset(path) {
-		if _, err = conn.ExecContext(ctx, `INSERT INTO asset_fts(text, asset_id) VALUES(?,?)`, truncBytes(strings.ToValidUTF8(string(data), ""), maxAssetFTS), id); err != nil {
+		if _, err = conn.ExecContext(ctx, `INSERT INTO asset_fts(text, asset_id) VALUES(?,?)`, store.FTSText(truncBytes(strings.ToValidUTF8(string(data), ""), maxAssetFTS)), id); err != nil {
 			return res, err
 		}
 	}
@@ -553,7 +553,7 @@ func deleteChunksWhere(ctx context.Context, tx execer, cond string) (int, error)
 		if _, err := store.DeleteVecs(ctx, tx, `rowid=?`, c.id); err != nil {
 			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO chunk_fts(chunk_fts, rowid, text) VALUES('delete', ?, ?)`, c.id, c.text); err != nil {
+		if err := store.DeleteChunkFTS(ctx, tx, c.id, c.text); err != nil {
 			return 0, err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM chunks WHERE id=?`, c.id); err != nil {
@@ -566,6 +566,7 @@ func deleteChunksWhere(ctx context.Context, tx execer, cond string) (int, error)
 // AddChunk inserts a chunk row and its chunk_fts row and returns the chunk id.
 // recordID is a record id (the AssetRecord for chunks that belong to an asset).
 func AddChunk(ctx context.Context, tx execer, recordID int64, sessionID, kind, role, ts string, seq int, text string) (int64, error) {
+	text = store.FTSText(text) // chunks.text is what chunk_fts indexes
 	r, err := tx.ExecContext(ctx, `INSERT INTO chunks(record_id,session_id,kind,role,ts,seq,text) VALUES(?,?,?,?,?,?,?)`,
 		recordID, sessionID, kind, nullStr(role), nullStr(ts), seq, text)
 	if err != nil {

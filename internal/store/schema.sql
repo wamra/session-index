@@ -200,3 +200,13 @@ CREATE TABLE IF NOT EXISTS usage (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 CREATE INDEX IF NOT EXISTS usage_session ON usage(session_id);
+
+-- FTS rows holding a NUL byte whose delete waits for the next FTS rebuild
+-- (see internal/store/fts_nul.go). digest identifies the row's content; rid
+-- is the FTS rowid (the chunk id for chunk_fts, with an empty digest).
+CREATE TABLE IF NOT EXISTS fts_pending (
+  tbl TEXT NOT NULL,
+  rid INTEGER NOT NULL,
+  digest TEXT NOT NULL,
+  PRIMARY KEY(tbl, rid)
+) WITHOUT ROWID;

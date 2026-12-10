@@ -353,8 +353,10 @@ func RebuildExtras(ctx context.Context, st *store.Store) (ExtrasReport, error) {
 	}
 	d, _ := r.RowsAffected()
 	rep.SummariesDeleted += int(d)
+	if err := store.ClearFTS(ctx, conn, "file_fts"); err != nil {
+		return rep, err
+	}
 	for _, q := range []string{
-		`DELETE FROM file_fts`,
 		`DELETE FROM file_changes`,
 		`DELETE FROM tool_outputs`,
 		`DELETE FROM meta WHERE key='` + extrasFlag + `'`,

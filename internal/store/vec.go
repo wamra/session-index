@@ -27,6 +27,10 @@ type Opts struct {
 	// (for callers with a time limit, such as hooks); the next open without
 	// it converts the table.
 	DeferVecConvert bool
+	// DeferFTSRebuild leaves the one-time rebuild of the FTS5 tables of an
+	// archive written by an earlier version (fts_nul.go) to a later open, for
+	// the same callers.
+	DeferFTSRebuild bool
 
 	// path is the archive file (set by OpenWith); it names the lock and the
 	// failure record of the vec0 conversion.
