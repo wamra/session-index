@@ -15,14 +15,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # macOS is left out on purpose: it is the development platform and its
-  # hosted runners cost about ten times the Linux rate.
+  # Five of the six release targets (macOS on Intel is not run). The
+  # multi-process stress tests
+  # (cmd/session-index/stress_test.go, internal/store/tailread_test.go) run in
+  # their short mode here. The repository is public, so the standard hosted
+  # runners, macOS and arm64 included, cost nothing.
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest, ubuntu-24.04-arm, windows-11-arm]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7

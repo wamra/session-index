@@ -430,6 +430,9 @@ func migrateLegacyVec(db *sql.DB) error {
 	if _, err := conn.ExecContext(ctx, `ALTER TABLE chunk_vec_v2 RENAME TO chunk_vec`); err != nil {
 		return err
 	}
+	if BeforeVecConvertCommit != nil {
+		BeforeVecConvertCommit()
+	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return err
 	}
@@ -545,6 +548,11 @@ func DeleteVecs(ctx context.Context, c Conn, cond string, args ...any) (int64, e
 	n, _ := r.RowsAffected()
 	return n, nil
 }
+
+// BeforeVecConvertCommit is a test seam: when set, the vec0 conversion calls
+// it after the copy, the drops and the rename, just before COMMIT (the
+// stress tests kill the process there).
+var BeforeVecConvertCommit func()
 
 // vecConvertRetry is how long a failed vec0 conversion waits before an open
 // tries again (a var so tests can shorten it).

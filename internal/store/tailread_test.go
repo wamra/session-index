@@ -21,7 +21,7 @@ import (
 // TestTailRead: one writer and eight reader processes on the last 64 rows of an encrypted
 // WAL archive opened through this package (synchronous=FULL). Readers re-hash
 // every body they read; a torn read (ncruces/go-sqlite3 #445, Adiantum under
-// WAL) shows up as a hash mismatch or a "malformed" error. It runs for 4 s in a
+// WAL) shows up as a hash mismatch or a "malformed" error. It runs for 8 s in a
 // normal test run (skipped with -short) and for TAILREAD_SECS seconds when set.
 func TestTailRead(t *testing.T) {
 	secs, _ := strconv.Atoi(os.Getenv("TAILREAD_SECS"))
@@ -29,7 +29,7 @@ func TestTailRead(t *testing.T) {
 		if testing.Short() {
 			t.Skip("-short; set TAILREAD_SECS to run")
 		}
-		secs = 4
+		secs = 8
 	}
 	dir := t.TempDir()
 	if d := os.Getenv("TAILREAD_DIR"); d != "" {
