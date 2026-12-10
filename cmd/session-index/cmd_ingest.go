@@ -94,6 +94,7 @@ func cmdIngest(args []string, out, errw io.Writer) (code int) {
 	if profile == "" {
 		profile, _ = ownProfile()
 	}
+	deferVecConvert = *hook
 	st, err := openStore()
 	if err != nil {
 		fmt.Fprintf(errw, "open archive: %v\n", err)

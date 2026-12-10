@@ -50,9 +50,13 @@ type Store struct {
 // every platform.
 //
 // Windows used a rollback journal while the pinned SQLite driver had three
-// WAL defects there. Driver v0.38.2 includes the upstream fixes (the WAL
-// index is mapped into the SQLite memory on Windows, and the Adiantum VFS
-// locks blocks it rewrites partially), so no fork is needed.
+// WAL defects there, then a fork with Windows patches (WAL-index regions
+// mapped at aligned, per-region offsets; no timed file locks, which could be
+// granted after timing out and never released). Driver v0.38.2 has upstream
+// versions of those (aligned per-region mapping, a timed lock that is
+// cancelled and then waited for) and maps the WAL index straight into the
+// SQLite memory (#404); its Adiantum VFS locks blocks it rewrites partially
+// (#446). So no fork is needed.
 var JournalMode = journalMode(runtime.GOOS)
 
 func journalMode(goos string) string {

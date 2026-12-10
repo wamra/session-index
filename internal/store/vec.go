@@ -23,6 +23,10 @@ type Opts struct {
 	// Fingerprint is stored as meta.embedder_fingerprint on a new archive
 	// (default: the default embedder's fingerprint).
 	Fingerprint string
+	// DeferVecConvert leaves a vec0 chunk_vec of an earlier version as it is
+	// (for callers with a time limit, such as hooks); the next open without
+	// it converts the table.
+	DeferVecConvert bool
 }
 
 // DimsMismatchError reports a configured embedding size that differs from the
@@ -122,8 +126,12 @@ func ensureVec(db *sql.DB, o Opts) error {
 			return err
 		}
 	}
-	if err := migrateLegacyVec(db); err != nil {
-		return fmt.Errorf("convert the vec0 chunk_vec table: %w", err)
+	if !o.DeferVecConvert {
+		if err := migrateLegacyVec(db); err != nil {
+			// Nothing was changed. The open goes on so archiving continues;
+			// writes to chunk_vec fail until the table is converted or reset.
+			fmt.Fprintf(os.Stderr, "session-index: could not convert the vec0 chunk_vec table, left as it was: %v (`session-index rebuild-derived` replaces it with an empty table; then run `session-index embed`)\n", err)
+		}
 	}
 	if err := normalizeFingerprint(db); err != nil {
 		return err

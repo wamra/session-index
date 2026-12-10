@@ -68,17 +68,13 @@ func RederiveDims(ctx context.Context, st *store.Store, fingerprint string, dims
 			return 0, fmt.Errorf("%s: %w", q, err)
 		}
 	}
+	if err := store.ResetChunkVec(ctx, conn, dims); err != nil {
+		return 0, fmt.Errorf("reset chunk_vec: %w", err)
+	}
 	if dims > 0 {
-		for _, q := range []string{`DROP TABLE IF EXISTS chunk_vec`, store.CreateChunkVecSQL(dims)} {
-			if _, err := conn.ExecContext(ctx, q); err != nil {
-				return 0, fmt.Errorf("%s: %w", q, err)
-			}
-		}
 		if _, err := conn.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key,value) VALUES('vec_dims', ?)`, strconv.Itoa(dims)); err != nil {
 			return 0, err
 		}
-	} else if _, err := conn.ExecContext(ctx, `DELETE FROM chunk_vec`); err != nil {
-		return 0, err
 	}
 	if fingerprint != "" {
 		if _, err := conn.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key,value) VALUES('embedder_fingerprint', ?)`, fingerprint); err != nil {

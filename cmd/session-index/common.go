@@ -147,6 +147,11 @@ func openStore() (*store.Store, error) {
 	return openStoreWith(dbPath(), true, noteWriter)
 }
 
+// deferVecConvert leaves the one-time conversion of a vec0 chunk_vec to a
+// later open (see store.Opts.DeferVecConvert). Hook ingest sets it: hooks are
+// killed after 10 s, and the detached embed they start converts instead.
+var deferVecConvert bool
+
 // noteWriter receives the non-fatal notes of the lenient open (a var so tests
 // can capture them).
 var noteWriter io.Writer = os.Stderr
@@ -221,6 +226,7 @@ func openStoreWith(p string, allowDimsChange bool, notes io.Writer) (*store.Stor
 	own, _ := ownProfile()
 	st, err := store.OpenWith(p, store.Opts{
 		Profile: own, Dims: dims, AllowDimsChange: allowDimsChange, Fingerprint: fp,
+		DeferVecConvert: deferVecConvert,
 	})
 	if err != nil {
 		return nil, err

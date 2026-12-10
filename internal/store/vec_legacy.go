@@ -434,6 +434,58 @@ func migrateLegacyVec(db *sql.DB) error {
 	return nil
 }
 
+// Conn is the part of *sql.Conn and *sql.Tx ResetChunkVec uses.
+type Conn interface {
+	Querier
+	Execer
+}
+
+// ResetChunkVec empties chunk_vec inside the caller's write transaction. With
+// dims > 0 the table is recreated at that size (a changed embedder); with
+// dims == 0 the rows are deleted and the size kept. A vec0 table of an
+// earlier version (one that could not be converted) is dropped with its
+// shadow tables and recreated as the plain table.
+func ResetChunkVec(ctx context.Context, c Conn, dims int) error {
+	l, ddl, err := vecLayout(ctx, c)
+	if err != nil {
+		return err
+	}
+	if l == VecTable && dims == 0 {
+		_, err := c.ExecContext(ctx, `DELETE FROM chunk_vec`)
+		return err
+	}
+	if dims == 0 {
+		if dims = ddlDims(ddl); dims == 0 {
+			dims = VecDim
+		}
+	}
+	var drop []string
+	if l != VecNone {
+		drop = append(drop, "chunk_vec")
+	}
+	if l == VecLegacy {
+		if err := eachRow(ctx, c, `SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'chunk\_vec\_%' ESCAPE '\'`, nil, func(r *sql.Rows) error {
+			var n string
+			if err := r.Scan(&n); err != nil {
+				return err
+			}
+			if legacyShadowRe.MatchString(n) {
+				drop = append(drop, n)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	for _, n := range drop {
+		if _, err := c.ExecContext(ctx, `DROP TABLE "`+n+`"`); err != nil {
+			return err
+		}
+	}
+	_, err = c.ExecContext(ctx, CreateChunkVecSQL(dims))
+	return err
+}
+
 // The vec0 module stub. Every connection registers it, so that a vec0
 // chunk_vec of an earlier version can be connected: PRAGMA integrity_check
 // (run on every copy by encrypt, decrypt and publish) connects every virtual

@@ -150,7 +150,9 @@ func TestLegacyVec0ConvertedOnWritableOpen(t *testing.T) {
 	}
 }
 
-// A failed copy check must leave the vec0 table as it was.
+// A failed copy check must leave the vec0 table as it was, and must not
+// block the open (archiving goes on); ResetChunkVec (rebuild-derived) then
+// replaces the unreadable vec0 table with an empty plain one.
 func TestLegacyVec0ConversionRollsBackOnBadShadowData(t *testing.T) {
 	path := legacyArchive(t)
 	db, err := openDB(path, map[string][]string{"_pragma": {"busy_timeout(2000)"}})
@@ -162,20 +164,68 @@ func TestLegacyVec0ConversionRollsBackOnBadShadowData(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if _, err := Open(path); err == nil {
-		t.Fatal("open converted an inconsistent vec0 table")
-	}
-	ro, err := OpenReadOnly(path)
+	st, err := Open(path)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("open failed on an inconsistent vec0 table: %v", err)
 	}
-	defer ro.Close()
-	if l, _ := ChunkVecLayout(context.Background(), ro.DB()); l != VecLegacy {
+	defer st.Close()
+	ctx := context.Background()
+	if l, _ := ChunkVecLayout(ctx, st.DB()); l != VecLegacy {
 		t.Fatalf("layout %v after a failed conversion", l)
 	}
 	var n int
-	if err := ro.DB().QueryRow(`SELECT count(*) FROM chunk_vec_rowids`).Scan(&n); err != nil || n != legacyRows {
+	if err := st.DB().QueryRow(`SELECT count(*) FROM chunk_vec_rowids`).Scan(&n); err != nil || n != legacyRows {
 		t.Fatalf("rowids %d %v", n, err)
+	}
+	conn, err := st.DB().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResetChunkVec(ctx, conn, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := ChunkVecLayout(ctx, st.DB()); l != VecTable {
+		t.Fatalf("layout %v after reset", l)
+	}
+	var left int
+	st.DB().QueryRow(`SELECT count(*) FROM sqlite_master WHERE name LIKE 'chunk\_vec\_%' ESCAPE '\'`).Scan(&left)
+	if left != 0 {
+		t.Fatalf("%d shadow tables left", left)
+	}
+	if _, err := st.DB().Exec(`INSERT INTO chunk_vec(rowid, embedding) VALUES (1, ?)`, make([]byte, 16)); err != nil {
+		t.Fatalf("reset table keeps the archive's 4 dims: %v", err)
+	}
+}
+
+// With DeferVecConvert (the hook path, which has a time limit) the open
+// leaves the vec0 table for a later open.
+func TestLegacyVec0ConversionDeferred(t *testing.T) {
+	path := legacyArchive(t)
+	st, err := OpenWith(path, Opts{DeferVecConvert: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := ChunkVecLayout(context.Background(), st.DB()); l != VecLegacy {
+		t.Fatalf("layout %v", l)
+	}
+	if n, d := vecRowsDigest(t, st.DB(), VecFilter{}); n != legacyRows || d != legacyDigest {
+		t.Fatalf("%d rows digest %s", n, d)
+	}
+	st.Close()
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if l, _ := ChunkVecLayout(context.Background(), st.DB()); l != VecTable {
+		t.Fatalf("layout %v after a normal open", l)
 	}
 }
 
