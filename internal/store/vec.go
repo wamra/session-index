@@ -27,6 +27,10 @@ type Opts struct {
 	// (for callers with a time limit, such as hooks); the next open without
 	// it converts the table.
 	DeferVecConvert bool
+
+	// path is the archive file (set by OpenWith); it names the lock and the
+	// failure record of the vec0 conversion.
+	path string
 }
 
 // DimsMismatchError reports a configured embedding size that differs from the
@@ -127,11 +131,7 @@ func ensureVec(db *sql.DB, o Opts) error {
 		}
 	}
 	if !o.DeferVecConvert {
-		if err := migrateLegacyVec(db); err != nil {
-			// Nothing was changed. The open goes on so archiving continues;
-			// writes to chunk_vec fail until the table is converted or reset.
-			fmt.Fprintf(os.Stderr, "session-index: could not convert the vec0 chunk_vec table, left as it was: %v (`session-index rebuild-derived` replaces it with an empty table; then run `session-index embed`)\n", err)
-		}
+		convertLegacyVec(db, o.path)
 	}
 	if err := normalizeFingerprint(db); err != nil {
 		return err

@@ -229,7 +229,7 @@ func commitBatch(ctx context.Context, db *sql.DB, good []pending, vecs [][]float
 		if t, err := time.Parse(time.RFC3339, p.ts); err == nil {
 			ts = t.Unix()
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM chunk_vec WHERE rowid=?`, p.id); err != nil {
+		if _, err := store.DeleteVecs(ctx, tx, `rowid=?`, p.id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chunk_vec(rowid, embedding, session_id, project, kind, role, ts) VALUES (?, ?, ?, ?, ?, ?, ?)`,

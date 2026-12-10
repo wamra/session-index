@@ -370,7 +370,7 @@ func supersede(ctx context.Context, tx execer, fileID int64) error {
 		return err
 	}
 	for _, c := range chunks {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM chunk_vec WHERE rowid=?`, c.id); err != nil {
+		if _, err := store.DeleteVecs(ctx, tx, `rowid=?`, c.id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO chunk_fts(chunk_fts, rowid, text) VALUES('delete', ?, ?)`, c.id, c.text); err != nil {

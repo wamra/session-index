@@ -11,8 +11,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/ncruces/go-sqlite3"
+	"github.com/wamra/session-index/internal/filelock"
 )
 
 // Archives written by earlier versions keep chunk_vec as a sqlite-vec "vec0"
@@ -368,6 +371,7 @@ func migrateLegacyVec(db *sql.DB) error {
 		_, err := conn.ExecContext(ctx, `COMMIT`)
 		return err
 	}
+	legacyConvertAttempts.Add(1)
 	def, err := parseLegacyDef(ddl)
 	if err != nil {
 		return err
@@ -513,4 +517,97 @@ func (vec0Stub) Destroy() error                     { return nil }
 
 func registerVec0Stub(c *sqlite3.Conn) error {
 	return sqlite3.CreateModule(c, "vec0", vec0StubCreate, vec0StubConnect)
+}
+
+// DeleteVecs deletes the chunk_vec rows whose rowid matches cond (a WHERE
+// clause on "rowid", for example "rowid=?") and returns how many. On a vec0
+// table of an earlier version that is not converted yet (a hook leaves the
+// conversion to the embed it starts), the vec0 stub cannot be written, so the
+// rows are removed from its chunk_vec_rowids shadow table instead: the
+// conversion copies only the rows listed there, so a deleted vector does not
+// come back, and the slot it leaves is dropped with the vec0 table.
+func DeleteVecs(ctx context.Context, c Conn, cond string, args ...any) (int64, error) {
+	l, _, err := vecLayout(ctx, c)
+	if err != nil {
+		return 0, err
+	}
+	table := "chunk_vec"
+	switch l {
+	case VecNone:
+		return 0, nil
+	case VecLegacy:
+		table = "chunk_vec_rowids"
+	}
+	r, err := c.ExecContext(ctx, `DELETE FROM `+table+` WHERE `+cond, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := r.RowsAffected()
+	return n, nil
+}
+
+// vecConvertRetry is how long a failed vec0 conversion waits before an open
+// tries again (a var so tests can shorten it).
+var vecConvertRetry = time.Hour
+
+// legacyConvertAttempts counts migrateLegacyVec runs that found a vec0 table
+// (for tests).
+var legacyConvertAttempts atomic.Int64
+
+// VecConvertLockPath is the lock held by the process converting the vec0
+// table of the archive at path.
+func VecConvertLockPath(path string) string { return path + ".vecconvert.lock" }
+
+// VecConvertFailedPath records the last failed vec0 conversion of the archive
+// at path (time and error); its age gates the next attempt.
+func VecConvertFailedPath(path string) string { return path + ".vecconvert-failed" }
+
+// convertLegacyVec converts a vec0 chunk_vec once, without ever failing the
+// open. Only one process tries at a time: an open that finds the lock taken
+// goes on with the vec0 table (its rows can still be read and deleted, see
+// DeleteVecs) rather than wait behind a copy of every vector. A failure is
+// recorded next to the archive and not retried for vecConvertRetry, so a
+// full disk does not make every hook-started embed copy all vectors again.
+// After a conversion the WAL, which then holds a copy of every vector, is
+// checkpointed and truncated. With path == "" (MigrateWith on a bare handle)
+// it converts without lock or record.
+func convertLegacyVec(db *sql.DB, path string) {
+	ctx := context.Background()
+	if l, _, err := vecLayout(ctx, db); err != nil || l != VecLegacy {
+		return
+	}
+	if path != "" {
+		fp := VecConvertFailedPath(path)
+		if fi, err := os.Stat(fp); err == nil && time.Since(fi.ModTime()) < vecConvertRetry {
+			return
+		}
+		lk, err := filelock.Try(VecConvertLockPath(path))
+		if err != nil {
+			return // another process is converting
+		}
+		defer lk.Release()
+	}
+	err := migrateLegacyVec(db)
+	if err != nil {
+		// Nothing was changed. The open goes on so archiving continues; search
+		// reads the vec0 vectors; new embeddings wait for the conversion.
+		retry := ""
+		if path != "" {
+			msg := fmt.Sprintf("%s %v\n", time.Now().UTC().Format(time.RFC3339), err)
+			os.WriteFile(VecConvertFailedPath(path), []byte(msg), 0o600)
+			retry = fmt.Sprintf("; it is tried again after %s, or sooner once %s is removed", vecConvertRetry, VecConvertFailedPath(path))
+		}
+		fmt.Fprintf(os.Stderr, "session-index: could not convert the vec0 chunk_vec table, left as it was: %v. Archiving and search go on; new embeddings wait for the conversion%s. Every stored vector is kept (`session-index rebuild-derived` would drop them all and re-embed, so it is not needed for this)\n", err, retry)
+		return
+	}
+	if path == "" {
+		return
+	}
+	os.Remove(VecConvertFailedPath(path))
+	if conn, err := db.Conn(ctx); err == nil { // OpenWith's handle: busy_timeout 30000
+		conn.ExecContext(ctx, `PRAGMA busy_timeout=2000`)
+		conn.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+		conn.ExecContext(ctx, `PRAGMA busy_timeout=30000`)
+		conn.Close()
+	}
 }

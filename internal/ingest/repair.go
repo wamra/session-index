@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/wamra/session-index/internal/store"
 )
@@ -58,6 +59,16 @@ func Repair(ctx context.Context, st *store.Store) (RepairReport, error) {
 	}
 
 	del := func(dst *int64, q string) error {
+		if vc, ok := strings.CutPrefix(q, `DELETE FROM chunk_vec WHERE `); ok {
+			n, err := store.DeleteVecs(ctx, conn, vc)
+			if err != nil {
+				return fmt.Errorf("%s: %w", q, err)
+			}
+			if dst != nil {
+				*dst += n
+			}
+			return nil
+		}
 		r, err := conn.ExecContext(ctx, q)
 		if err != nil {
 			return fmt.Errorf("%s: %w", q, err)

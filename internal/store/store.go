@@ -19,10 +19,20 @@ import (
 
 // openDB opens a database/sql handle on the "file:" URI of path with the
 // query q. FTS5 is not built into the driver's SQLite, so every connection
-// registers it, and the vec0 stub of vec_legacy.go. Transactions stay DEFERRED, as with earlier driver versions
-// (the driver now defaults to IMMEDIATE unless _txlock is given).
+// registers it, and the vec0 stub of vec_legacy.go.
+//
+// Transactions of a writable handle begin IMMEDIATE: a transaction that reads
+// and then writes (embed, usage, summarize) would otherwise fail with
+// SQLITE_BUSY_SNAPSHOT, which busy_timeout does not retry, whenever another
+// process commits between its read and its write. Read-only transactions
+// (sql.TxOptions{ReadOnly: true}) stay DEFERRED in the driver, and handles
+// opened with mode=ro use DEFERRED, so readers never take the write lock.
 func openDB(path string, q url.Values) (*sql.DB, error) {
-	q.Set("_txlock", "deferred")
+	if q.Get("mode") == "ro" {
+		q.Set("_txlock", "deferred")
+	} else {
+		q.Set("_txlock", "immediate")
+	}
 	return driver.Open(dsn(path, q), initConn)
 }
 
@@ -111,6 +121,7 @@ func OpenWith(path string, o Opts) (*Store, error) {
 			return nil, err
 		}
 	}
+	o.path = path
 	if err := MigrateWith(db, o); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", redact(err, key))

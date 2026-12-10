@@ -101,3 +101,78 @@ func TestCLIRebuildDerivedResetsUnconvertibleVec0(t *testing.T) {
 		t.Fatalf("layout %v after rebuild-derived", l)
 	}
 }
+
+// A hook on a not yet converted vec0 archive must still archive a rewritten
+// transcript: superseding its old chunks deletes their vectors, which on the
+// vec0 table goes to its rowids shadow table. The conversion copies only rows
+// listed there, so the deleted vectors do not come back.
+func TestCLIHookRewritesTranscriptOnUnconvertedVec0(t *testing.T) {
+	root, db := seedRoot(t)
+	installLegacyArchive(t, db)
+	cfg := filepath.Join(t.TempDir(), "config.json")
+	os.WriteFile(cfg, []byte(`{"embed":{"dims":4}}`), 0o600)
+	t.Setenv("SESSION_INDEX_CONFIG", cfg)
+	p := filepath.Join(root, "proj", tsid+".jsonl")
+	old := spawnEmbed
+	spawnEmbed = func(*store.Store) error { return nil }
+	defer func() { spawnEmbed = old; deferVecConvert = false; stdin = os.Stdin }()
+	hook := func() {
+		t.Helper()
+		stdin = strings.NewReader(fmt.Sprintf(`{"session_id":"%s","transcript_path":%q,"hook_event_name":"Stop"}`, tsid, p))
+		if code, _, e := runCLI(t, "ingest", "--stdin-hook", "--embed"); code != 0 || strings.Contains(e, "session-index: ingest") {
+			t.Fatalf("hook: %d %s", code, e)
+		}
+	}
+	hook()
+	ro, err := store.OpenReadOnly(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chunkIDs []int64
+	rows, _ := ro.DB().Query(`SELECT id FROM chunks ORDER BY id`)
+	for rows.Next() {
+		var id int64
+		rows.Scan(&id)
+		chunkIDs = append(chunkIDs, id)
+	}
+	rows.Close()
+	ro.Close()
+	if len(chunkIDs) == 0 {
+		t.Fatal("the first hook archived no chunks")
+	}
+	// rewrite the transcript: the stored prefix no longer matches
+	l := fmt.Sprintf(`{"type":"user","uuid":"u9","sessionId":"%s","timestamp":"2026-01-02T00:00:01Z","cwd":"/w","message":{"role":"user","content":"An entirely rewritten transcript about the okapi reintroduction plan"}}`, tsid)
+	if err := os.WriteFile(p, []byte(l+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hook()
+	deferVecConvert = false
+	if l := chunkVecLayout(t, db); l != store.VecLegacy {
+		t.Fatalf("layout %v after the hooks", l)
+	}
+	code, out, e := runCLI(t, "search", "okapi", "--mode", "fts", "--json")
+	if code != 0 || !strings.Contains(out, tsid) {
+		t.Fatalf("the rewritten transcript is not archived: %d %s %s", code, out, e)
+	}
+	runCLI(t, "embed") // converts; the embedder is down
+	if l := chunkVecLayout(t, db); l != store.VecTable {
+		t.Fatalf("layout %v after embed", l)
+	}
+	ro, err = store.OpenReadOnly(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	for _, id := range chunkIDs {
+		var n int
+		ro.DB().QueryRow(`SELECT count(*) FROM chunk_vec WHERE id=?`, id).Scan(&n)
+		if n != 0 {
+			t.Fatalf("vector %d of a superseded chunk came back after the conversion", id)
+		}
+	}
+	var total int
+	ro.DB().QueryRow(`SELECT count(*) FROM chunk_vec`).Scan(&total)
+	if total != 963-len(chunkIDs) {
+		t.Fatalf("%d vectors after the conversion, want %d", total, 963-len(chunkIDs))
+	}
+}
