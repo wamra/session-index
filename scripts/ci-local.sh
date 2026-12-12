@@ -37,9 +37,13 @@ linux() {
   # Docker Desktop's DNS sometimes fails a lookup: retry, then fall back to a local copy of the image.
   local i; for i in 1 2 3; do docker pull -q --platform "linux/$1" "$IMAGE" >/dev/null && break; sleep 5; done
   docker image inspect "$IMAGE" >/dev/null || return 1
+  # Tests run as a non-root user, as on GitHub's runners: root ignores file permissions,
+  # so tests of unreadable files and directories would fail.
   tree_tar | docker run --rm -i --platform "linux/$1" -e GOTOOLCHAIN=local \
-    -v ci-local-gomod:/go/pkg/mod -v "ci-local-gocache-$1:/root/.cache/go-build" "$IMAGE" \
-    bash -c 'mkdir /w && cd /w && tar -xf - && go vet ./... && go test ./...'
+    -v ci-local-gomod-ci:/home/ci/go/pkg/mod -v "ci-local-gocache-ci-$1:/home/ci/.cache/go-build" "$IMAGE" \
+    bash -c 'useradd -M -d /home/ci ci && chown ci:ci /home/ci /home/ci/go /home/ci/go/pkg /home/ci/go/pkg/mod /home/ci/.cache /home/ci/.cache/go-build &&
+      mkdir /w && cd /w && tar -xf - && chown -R ci:ci /w &&
+      su ci -s /bin/bash -c "export PATH=/usr/local/go/bin:\$PATH HOME=/home/ci GOPATH=/home/ci/go GOTOOLCHAIN=local; go vet ./... && go test ./..."'
 }
 job_linux-arm64() { linux arm64; }
 job_linux-amd64() { linux amd64; }
