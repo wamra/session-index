@@ -101,6 +101,9 @@ func OpenWith(path string, o Opts) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := probeKeyReadOnly(path, key); err != nil {
+		return nil, err
+	}
 	if err := prepareFiles(path); err != nil {
 		return nil, err
 	}
@@ -128,6 +131,36 @@ func OpenWith(path string, o Opts) (*Store, error) {
 	}
 	tightenFiles(path)
 	return &Store{db: db, path: path}, nil
+}
+
+// probeKeyReadOnly checks the key of an existing encrypted archive through a
+// read-only connection before OpenWith opens it read-write. With the wrong key
+// the -wal decrypts to garbage, so a read-write connection takes it for empty
+// and deletes it when it closes, losing every batch not yet checkpointed. A
+// read-only connection leaves the files alone. Only ErrWrongKey stops the
+// open: any other failure here (a hot rollback journal a read-only connection
+// cannot replay, say) is left to the read-write open to report or recover.
+func probeKeyReadOnly(path, key string) error {
+	if key == "" {
+		return nil
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() == 0 {
+		return nil // new archive: nothing to lose
+	}
+	q := url.Values{}
+	q.Set("mode", "ro")
+	q.Add("_pragma", "busy_timeout(30000)")
+	q.Add("_pragma", "query_only(1)")
+	withKey(q, key)
+	db, err := openDB(path, q)
+	if err != nil {
+		return nil
+	}
+	defer db.Close()
+	if err := probe(db, path, key); errors.Is(err, ErrWrongKey) {
+		return err
+	}
+	return nil
 }
 
 // OpenReadOnly opens an existing archive read-only (no migration, no writes,
