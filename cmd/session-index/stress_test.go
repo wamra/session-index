@@ -76,6 +76,10 @@ func TestStressEncrypted(t *testing.T) { runStress(t, stressModeFromEnv(t), true
 // statement (SQL logic error) prints.
 var corruptRE = regexp.MustCompile(`(?i)malformed|not a database|SQLITE_CORRUPT|SQLITE_PROTOCOL|disk I/O error|SQL logic error|panic|fatal error`)
 
+// ckptIORE is the one line a writer prints when its exit-time WAL checkpoint
+// fails. The checkpoint is best effort: the data stays in the -wal.
+var ckptIORE = regexp.MustCompile(`(?m)^session-index: wal checkpoint: sqlite3: disk I/O error\r?$`)
+
 type stressProc struct {
 	cmd    *exec.Cmd
 	role   string
@@ -84,27 +88,31 @@ type stressProc struct {
 }
 
 type stressRun struct {
-	t      *testing.T
-	seed   int64
-	rmu    sync.Mutex
-	rng    *rand.Rand
-	dir    string // scratch
-	root   string // transcripts root
-	db     string
-	pids   string
-	logs   string
-	pub    string
-	self   string
-	env    []string
-	words  []string
-	files  []*fixtureFile
-	hooks  [][]string // per main transcript: hook input files (Stop, SubagentStop, SessionEnd)
-	mu     sync.Mutex
-	procs  map[int]*stressProc
-	seq    int
-	fails  []string
-	counts map[string]int
-	kills  atomic.Int64
+	t *testing.T
+	// tolerateCkptIO lets a process print the exit-time checkpoint failure
+	// (ckptIORE) seen on Windows when other processes have the archive open;
+	// each one is counted. Any other "disk I/O error" still fails the run.
+	tolerateCkptIO bool
+	seed           int64
+	rmu            sync.Mutex
+	rng            *rand.Rand
+	dir            string // scratch
+	root           string // transcripts root
+	db             string
+	pids           string
+	logs           string
+	pub            string
+	self           string
+	env            []string
+	words          []string
+	files          []*fixtureFile
+	hooks          [][]string // per main transcript: hook input files (Stop, SubagentStop, SessionEnd)
+	mu             sync.Mutex
+	procs          map[int]*stressProc
+	seq            int
+	fails          []string
+	counts         map[string]int
+	kills          atomic.Int64
 }
 
 func (r *stressRun) intn(n int) int {
@@ -377,7 +385,14 @@ func (r *stressRun) wait(p *stressProc) (int, string) {
 	r.mu.Unlock()
 	b, _ := os.ReadFile(p.log)
 	out := string(b)
-	if m := corruptRE.FindString(out); m != "" {
+	chk := out
+	if r.tolerateCkptIO {
+		chk = ckptIORE.ReplaceAllString(out, "")
+		if chk != out {
+			r.count("checkpoint I/O errors tolerated", 1)
+		}
+	}
+	if m := corruptRE.FindString(chk); m != "" {
 		r.fail("%s (killed=%v) printed %q: %s", p.role, killed, m, tail(out, 600))
 	}
 	r.count(p.role+" runs", 1)

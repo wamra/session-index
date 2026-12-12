@@ -224,6 +224,7 @@ func TestLeftoverLargeWALReplayedThenCheckpointed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer st.Close() // Windows cannot remove the temp folder while it is open
 		if res, err := checkArchive(st.DB(), acked); err != nil || res.Batches != batches {
 			t.Fatalf("main file alone after the checkpoint: %d batches, %v", res.Batches, err)
 		}

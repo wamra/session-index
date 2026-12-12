@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -39,6 +40,7 @@ func ackedIngests(t *testing.T, encrypted bool) {
 		window = 60 * time.Second
 	}
 	r := newStressRun(t, 6, 768)
+	r.tolerateCkptIO = runtime.GOOS == "windows"
 	old := kdfParams
 	kdfParams = keys.Params{Time: 1, MemoryKiB: 64, Threads: 1}
 	defer func() { kdfParams = old; stdin = os.Stdin }()
