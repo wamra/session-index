@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -378,7 +379,10 @@ func (r *stressRun) spawnEnv(role, stdinPath string, extra []string, args ...str
 // wait waits for p and checks its output. It returns the exit code (-1 when
 // it was killed) and the output.
 func (r *stressRun) wait(p *stressProc) (int, string) {
-	err := p.cmd.Wait()
+	err, abandoned := waitKilledBounded(r, p)
+	if abandoned {
+		r.count(p.role+" killed but never exited (abandoned)", 1)
+	}
 	r.mu.Lock()
 	delete(r.procs, p.cmd.Process.Pid)
 	killed := p.killed
@@ -965,4 +969,55 @@ func (r *stressRun) verifyReplica() {
 		n++
 	}
 	r.count("replica records checked", n)
+}
+
+// killedExitGrace is how long a killed child may take to exit before wait
+// stops waiting for it on Windows.
+const killedExitGrace = 60 * time.Second
+
+// waitKilledBounded is p.cmd.Wait with one exception. On the Windows ARM VM
+// that runs the x64 build under emulation, a child that was killed can stay
+// alive for good (one thread, almost no CPU, not even Stop-Process -Force
+// removes it) and Wait never returns. Only the x64 build does this: the same
+// tests built for ARM64 passed every run. Windows Defender is not the cause
+// (excluding the test folder changed nothing), and killing a freshly started
+// copy of the test binary at random times did not reproduce it, so the exact
+// trigger is not established. The acknowledged data was complete in every run.
+// So on Windows a killed child that has not exited killedExitGrace after its
+// kill is abandoned (reported as killed). Anywhere else, or for a child nobody
+// killed, it waits as before.
+func waitKilledBounded(r *stressRun, p *stressProc) (err error, abandoned bool) {
+	done := make(chan error, 1)
+	go func() { done <- p.cmd.Wait() }()
+	if runtime.GOOS != "windows" {
+		return <-done, false
+	}
+	killed := func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return p.killed
+	}
+	return boundedWait(done, killed, killedExitGrace, time.Second)
+}
+
+// boundedWait returns what arrives on done, or (nil, true) once killed has
+// reported true for longer than grace without anything arriving. It checks
+// killed every tick.
+func boundedWait(done <-chan error, killed func() bool, grace, tick time.Duration) (error, bool) {
+	var killedAt time.Time
+	t := time.NewTicker(tick)
+	defer t.Stop()
+	for {
+		select {
+		case err := <-done:
+			return err, false
+		case <-t.C:
+			if killed() && killedAt.IsZero() {
+				killedAt = time.Now()
+			}
+			if !killedAt.IsZero() && time.Since(killedAt) > grace {
+				return nil, true
+			}
+		}
+	}
 }
