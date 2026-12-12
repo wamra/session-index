@@ -70,13 +70,20 @@ func forEncryption(t *testing.T, fn func(t *testing.T, enc bool)) {
 	t.Run("encrypted", func(t *testing.T) { fn(t, true) })
 }
 
+// durSharedKeyDir is set while parallel scenarios run (durability_bdd_test.go):
+// the environment is process-wide, so they share one key folder instead of
+// each setting its own.
+var durSharedKeyDir string
+
 // durArchive returns the path of a new archive in a fresh folder. With enc
 // a key file sits next to it and its key is cached in a per-test key folder,
 // so the first open creates an encrypted archive.
 func durArchive(t *testing.T, enc bool) string {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("SESSION_INDEX_KEY_DIR", filepath.Join(dir, "keys"))
+	if durSharedKeyDir == "" {
+		t.Setenv("SESSION_INDEX_KEY_DIR", filepath.Join(dir, "keys"))
+	}
 	path := filepath.Join(dir, "archive.sqlite")
 	if enc {
 		id, key, err := keys.Create(keys.Path(path), []byte("correct horse"), cheapKDF)
