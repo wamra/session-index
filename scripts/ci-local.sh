@@ -3,8 +3,9 @@
 #   mac          go vet + go test, native                        (macos-latest)
 #   linux-arm64  go vet + go test in Docker, native arm64         (ubuntu-24.04-arm)
 #   linux-amd64  go vet + go test in Docker, amd64 under emulation (ubuntu-latest)
-#   windows      the repo's winci steps on the local Windows VM   (windows-latest; x64 Go emulated on ARM)
-#   windows-arm  go test with GOARCH=arm64 on the same VM, native (windows-11-arm)
+#   windows      the repo's winci steps on the local ARM Windows VM, native arm64 Go (windows-11-arm)
+#   windows-x64  the same steps with x64 Go under emulation       (windows-latest). Not in the default set:
+#                on the ARM VM a killed emulated process sometimes never exits, so run it when x64 parity matters.
 #   build        scripts/build-release.sh, checksums, version stamp of the linux/amd64 and host binaries
 #   plugin       build-plugin.sh + check-plugin.sh, untagged and tag form. Publishes nothing.
 #   extras       repo-specific CI steps (specs-index: license notices, MCP smoke from the staged tree)
@@ -19,7 +20,7 @@ GOVER="$(sed -n 's/^go \([0-9.]*\)$/\1/p' go.mod)"
 IMAGE="golang:${GOVER}-trixie"
 WINCI="${WINCI:-$HOME/.local/bin/winci}"
 LOGS="$(git rev-parse --absolute-git-dir)/ci-local"   # inside .git: build-release.sh wipes dist/
-ALL=(mac linux-arm64 linux-amd64 windows windows-arm build plugin extras)
+ALL=(mac linux-arm64 linux-amd64 windows build plugin extras)   # plus windows-x64 on request
 JOBS=("$@"); [ ${#JOBS[@]} -gt 0 ] || JOBS=("${ALL[@]}")
 mkdir -p "$LOGS"
 
@@ -49,7 +50,7 @@ job_linux-arm64() { linux arm64; }
 job_linux-amd64() { linux amd64; }
 
 job_windows() { "$WINCI" run --repo "$ROOT"; }
-job_windows-arm() { "$WINCI" run --repo "$ROOT" -- '$env:GOARCH = "arm64"; go version; go env GOARCH; go test ./...; exit $LASTEXITCODE'; }
+job_windows-x64() { WINCI_GO_ARCH=amd64 "$WINCI" run --repo "$ROOT"; }
 
 job_build() {
   local v=v0.0.0-local
@@ -100,7 +101,7 @@ job_extras() {
 
 declare -a RESULTS=(); failed=0
 for j in "${JOBS[@]}"; do
-  declare -F "job_$j" >/dev/null || { echo "unknown job: $j (jobs: ${ALL[*]})" >&2; exit 2; }
+  declare -F "job_$j" >/dev/null || { echo "unknown job: $j (jobs: ${ALL[*]} windows-x64)" >&2; exit 2; }
   start=$SECONDS
   printf '== %s ... ' "$j"
   if "job_$j" >"$LOGS/$j.log" 2>&1; then s=PASS; else s=FAIL; failed=1; fi
