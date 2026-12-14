@@ -63,6 +63,8 @@ func givenRecord(t *testing.T, db *sql.DB, id, fileID int64, sid, typ, line stri
 
 // givenPricing makes the JSON pricing section effective for the test and
 // restores the built-in prices afterwards. It returns SetPricing's error.
+// The price table is a package global: tests that use this step must not
+// run in parallel.
 func givenPricing(t *testing.T, js string) error {
 	t.Helper()
 	t.Cleanup(func() { SetPricing(PricingConfig{}) })

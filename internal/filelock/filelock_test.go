@@ -64,6 +64,33 @@ func TestFileKeepsTheHoldersState(t *testing.T) {
 	}
 }
 
+// A refused Try keeps nothing open: a process that polls a held lock must
+// not run out of file descriptors.
+func TestRefusedTryLeavesNoFileOpen(t *testing.T) {
+	openFiles := func() int {
+		entries, err := os.ReadDir("/dev/fd")
+		if err != nil {
+			t.Skip("this system does not list a process's open files under /dev/fd")
+		}
+		return len(entries)
+	}
+	p := filepath.Join(t.TempDir(), "job.lock")
+	held, err := Try(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	before := openFiles()
+	for i := 0; i < 20; i++ {
+		if _, err := Try(p); !errors.Is(err, ErrLocked) {
+			t.Fatalf("Try %d: %v", i, err)
+		}
+	}
+	if after := openFiles(); after != before {
+		t.Errorf("%d files open after 20 refused attempts, %d before", after, before)
+	}
+}
+
 func TestTryReportsAFileItCannotCreate(t *testing.T) {
 	l, err := Try(filepath.Join(t.TempDir(), "no-such-folder", "job.lock"))
 	if l != nil || !errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrLocked) {

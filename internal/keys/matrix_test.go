@@ -383,3 +383,29 @@ func TestForArchiveStates(t *testing.T) {
 		t.Errorf("unlocked: %q %v", gotID, err)
 	}
 }
+
+// The cost settings a key file may carry, exactly on each bound and one
+// outside it: 1 to 16 passes, 8 KiB to 1 GiB of memory, 1 to 16 threads.
+// Reading the id checks the settings without deriving a key, so the large
+// values cost nothing here.
+func TestKeyFileCostBounds(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		value int
+		ok    bool
+	}{
+		{"time", 1, true}, {"time", 16, true}, {"time", 0, false}, {"time", 17, false},
+		{"memory_kib", 8, true}, {"memory_kib", 1 << 20, true}, {"memory_kib", 7, false}, {"memory_kib", 1<<20 + 1, false},
+		{"threads", 1, true}, {"threads", 16, true}, {"threads", 0, false}, {"threads", 17, false},
+	} {
+		path, id, _ := givenKeyFile(t)
+		givenEditedKeyFile(t, path, func(m map[string]any) { m[tc.field] = tc.value })
+		got, err := ID(path)
+		if tc.ok && (err != nil || got != id) {
+			t.Errorf("%s=%d: %q, %v; want the id", tc.field, tc.value, got, err)
+		}
+		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "cost settings out of range")) {
+			t.Errorf("%s=%d: %v; want it refused", tc.field, tc.value, err)
+		}
+	}
+}

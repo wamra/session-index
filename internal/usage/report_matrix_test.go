@@ -296,3 +296,45 @@ func TestLoadReportsAClosedArchive(t *testing.T) {
 		t.Error("a closed archive must be an error")
 	}
 }
+
+// The time bounds: a row exactly at Since is included, a row exactly at
+// Until is not (the report covers [since, until)).
+func TestLoadTimeBoundsAreHalfOpen(t *testing.T) {
+	ids := givenLoadArchive(t)
+	at := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC) // the timestamp of m2
+	for name, tc := range map[string]struct {
+		f    Filter
+		want []string
+	}{
+		"since the row's own time":  {Filter{Since: at}, []string{"m2", "m3"}},
+		"since a second later":      {Filter{Since: at.Add(time.Second)}, []string{"m3"}},
+		"until the row's own time":  {Filter{Until: at}, []string{"m1"}},
+		"until a second later":      {Filter{Until: at.Add(time.Second)}, []string{"m1", "m2"}},
+		"exactly the row's instant": {Filter{Since: at, Until: at.Add(time.Second)}, []string{"m2"}},
+		"an empty interval":         {Filter{Since: at, Until: at}, []string{}},
+	} {
+		if got := ids(tc.f); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: rows %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// The kind filter matches the whole kind, in its own case, as the command
+// line's --kind takes it. NOTE: the doc comment of Filter says every text
+// field other than Session is a case-insensitive substring; for Kind the
+// code disagrees with that comment. This test pins what the code does.
+func TestLoadKindFilterIsAnExactMatch(t *testing.T) {
+	ids := givenLoadArchive(t)
+	for kind, want := range map[string][]string{
+		"main":     {"m1", "m2"},
+		"subagent": {"m3"},
+		"MAIN":     {},
+		"Subagent": {},
+		"sub":      {},
+		"agent":    {},
+	} {
+		if got := ids(Filter{Kind: kind}); !reflect.DeepEqual(got, want) {
+			t.Errorf("kind %q: rows %v, want %v", kind, got, want)
+		}
+	}
+}
