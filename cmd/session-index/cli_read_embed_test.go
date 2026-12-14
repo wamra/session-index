@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // embeddedCount reads N of the "embedded N chunks" line.
@@ -38,17 +44,40 @@ func TestCLIEmbedDrainsPendingChunks(t *testing.T) {
 		t.Fatalf("%d vectors stored by a failed run", n)
 	}
 
-	t.Setenv("SESSION_INDEX_OLLAMA", fakeOllama(t).URL)
-	// --max 1: one chunk per request, and the run may stop once one is done.
+	// --max 1 sends one chunk per request and stops once one is embedded.
+	// The embedder answers its first request and holds every later one until
+	// the command gives it up, so the bound does not depend on timing: a run
+	// that respects --max embeds exactly one chunk. (A run that ignored it
+	// would get its held requests answered after heldFor and embed them all.)
+	const heldFor = 3 * time.Second
+	var requests atomic.Int32
+	plain := fakeOllama(t)
+	held := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read the request first: the server only notices that the client
+		// gave up once the body has been consumed.
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if r.URL.Path == "/api/embed" && requests.Add(1) > 1 {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(heldFor):
+			}
+		}
+		plain.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(held.Close)
+	t.Setenv("SESSION_INDEX_OLLAMA", held.URL)
 	r = whenRun(t, "embed", "--max", "1", "--batch", "0")
 	thenExit(t, r, 0)
 	first := embeddedCount(t, r.out)
 	stored := countOf(t, `SELECT count(*) FROM chunk_vec`)
-	if first < 1 || first > chunks || stored != first {
+	if first != 1 || stored != 1 {
 		t.Fatalf("--max 1 embedded %d of %d chunks, %d vectors stored:\n%s", first, chunks, stored, r.out)
 	}
-	thenStdoutHas(t, r, fmt.Sprintf("\n%d chunks pending\n", chunks-first))
+	thenStdoutHas(t, r, "embedded 1 chunks (stopped early)", fmt.Sprintf("\n%d chunks pending\n", chunks-1))
 
+	t.Setenv("SESSION_INDEX_OLLAMA", plain.URL)
 	r = whenRun(t, "embed", "--max", "1000")
 	thenExit(t, r, 0)
 	if rest := embeddedCount(t, r.out); rest != chunks-first {
