@@ -36,6 +36,9 @@ const cmds = []
 for (const [ev, groups] of Object.entries(hooks.hooks)) for (const g of groups) for (const h of g.hooks) {
   if (h.type !== 'command') throw new Error(`${ev}: only command hooks are expected`)
   cmds.push(h.command)
+  // On Windows an async SessionEnd hook of a `claude -p` session never ingests: the process is gone before it
+  // ingests anything. The synchronous hook ingests in under a second and starts the embed worker detached.
+  if (ev === 'SessionEnd' && h.async) throw new Error('SessionEnd: the ingest hook must be synchronous (no "async")')
 }
 if (cmds.length === 0 || !cmds.every((c) => c.includes('"${CLAUDE_PLUGIN_ROOT}/bin/session-index"') && c.endsWith('|| true'))) throw new Error('hook commands must call the quoted bundled launcher and end with || true')
 const mod = fs.readFileSync(path.join(out, 'hooks', hooks.modules[0]), 'utf8')

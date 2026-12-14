@@ -30,8 +30,7 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/session-index\" ingest --stdin-hook --embed || true",
-            "timeout": 10,
-            "async": true
+            "timeout": 10
           }
         ]
       }
