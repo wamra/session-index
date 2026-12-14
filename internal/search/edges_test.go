@@ -323,11 +323,12 @@ func TestProfileScanWithOtherFilters(t *testing.T) {
 		o    Opts
 		want []int64
 	}{
-		{"profile alone", Opts{Profile: "desktop"}, []int64{2, 3}},
-		{"profile and project", Opts{Profile: "desktop", Project: "alpha"}, []int64{3}},
-		{"profile and kind", Opts{Profile: "desktop", Kind: "main"}, []int64{2}},
+		{"profile alone", Opts{Profile: "desktop"}, []int64{2, 3, 5}},
+		{"profile and project", Opts{Profile: "desktop", Project: "alpha"}, []int64{3, 5}},
+		{"profile and kind", Opts{Profile: "desktop", Kind: "main"}, []int64{2, 5}},
 		{"profile and role", Opts{Profile: "desktop", Role: "user"}, []int64{3}},
-		{"profile and since", Opts{Profile: "desktop", Since: t0.Add(time.Hour)}, []int64{2}},
+		{"profile and since", Opts{Profile: "desktop", Since: t0.Add(time.Hour)}, []int64{2, 5}},
+		{"profile and since, a second after chunk 5", Opts{Profile: "desktop", Since: sinceBound}, []int64{2}},
 		{"profile and every filter, none left", Opts{Profile: "laptop", Project: "alpha", Kind: "main", Role: "user", Since: t0.Add(time.Hour)}, nil},
 		{"unknown profile", Opts{Profile: "nobody"}, nil},
 	} {

@@ -29,24 +29,37 @@ type fixtureChunk struct {
 	kind, role                string
 	ts                        time.Time
 	text                      string
-	axis                      int  // the chunk's vector is the unit vector of this axis
-	matchesMigration          bool // holds "database migration" and the store.go path
+	axis                      int // the chunk's vector is the unit vector of this axis
 }
 
-// The fixture. Chunks 1 and 2 hold the words "database migration" and the
-// path internal/store/store.go; chunk 3 holds neither. queryVector is nearest
-// to chunk 1, then 2, then 3.
+// sinceBound is the --since value of the filter tests. Chunk 4 is written
+// exactly at it (and must be kept), chunk 5 one second before.
+var sinceBound = t0.Add(24 * time.Hour)
+
+// The fixture. The texts tell the stages of a full-text query apart:
+//
+//	1, 2  hold the phrase "database migration" and the path; 1 is the shorter text
+//	3     holds neither ("gardening" is its only word in common with a query)
+//	4     holds both words, but not next to each other, and no path
+//	5     holds only the path, in the shortest text
+//
+// queryVector is nearest to chunk 1, then 2, then 3; chunks 4 and 5 are
+// equally far, so the lower id comes first.
 var fixture = []fixtureChunk{
 	{id: 1, session: "sA", project: "alpha", profile: "laptop", kind: "main", role: "user", ts: t0,
-		text: "database migration plan for internal/store/store.go", axis: 0, matchesMigration: true},
+		text: "database migration plan for internal/store/store.go", axis: 0},
 	{id: 2, session: "sB", project: "beta", profile: "desktop", kind: "main", role: "assistant", ts: t0.Add(48 * time.Hour),
-		text: "database migration notes about internal/store/store.go", axis: 1, matchesMigration: true},
+		text: "database migration notes about internal/store/store.go and every one of its many callers", axis: 1},
 	{id: 3, session: "sC", project: "alpha", profile: "desktop", kind: "subagent", role: "user", ts: t0,
 		text: "unrelated gardening notes", axis: 2},
+	{id: 4, session: "sD", project: "beta", profile: "laptop", kind: "subagent", role: "assistant", ts: sinceBound,
+		text: "migration of the old database", axis: 3},
+	{id: 5, session: "sE", project: "alpha", profile: "desktop", kind: "main", role: "assistant", ts: sinceBound.Add(-time.Second),
+		text: "see internal/store/store.go", axis: 4},
 }
 
 // queryVector is what the answering embedder returns for every query. Its
-// squared distances to the three fixture vectors are 0.11, 1.31 and 1.71.
+// squared distances to the fixture vectors are 0.11, 1.31, 1.71, 1.91 and 1.91.
 func queryVector() []float32 {
 	v := make([]float32, store.VecDim)
 	v[0], v[1], v[2] = 0.9, 0.3, 0.1
