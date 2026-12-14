@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
@@ -171,17 +172,48 @@ func checkSnapshot(ctx context.Context, path, hexKey string, before, after map[s
 	if len(got) != len(before) || len(got) != len(after) {
 		return nil, fmt.Errorf("the copy has %d tables, the archive %d", len(got), len(after))
 	}
+	shadow, err := shadowTables(ctx, db)
+	if err != nil {
+		return nil, redact(err, hexKey)
+	}
 	for n, g := range got {
 		b, okb := before[n]
 		a, oka := after[n]
 		if !okb || !oka {
 			return nil, fmt.Errorf("table %s is not in the archive", n)
 		}
+		// A virtual table's shadow tables are its private storage: FTS5 merges
+		// segments, so their row counts can rise and fall while a writer works.
+		// The virtual table itself is counted, and integrity_check covers them.
+		if shadow[n] {
+			continue
+		}
 		if g < min(a, b) || g > max(a, b) {
 			return nil, fmt.Errorf("table %s: the copy has %d rows, the archive had %d before and %d after the copy", n, g, b, a)
 		}
 	}
 	return got, nil
+}
+
+// shadowTables names the shadow tables of every virtual table in db: the
+// tables whose name is a virtual table's name followed by "_".
+func shadowTables(ctx context.Context, db *sql.DB) (map[string]bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT t.name FROM sqlite_master t JOIN sqlite_master v
+		ON v.type = 'table' AND v.sql LIKE 'CREATE VIRTUAL TABLE%' AND t.name LIKE v.name || '\_%' ESCAPE '\'
+		WHERE t.type = 'table' AND (t.sql IS NULL OR t.sql NOT LIKE 'CREATE VIRTUAL TABLE%')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out[n] = true
+	}
+	return out, rows.Err()
 }
 
 func sameFile(a, b string) bool {
