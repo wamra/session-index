@@ -1,10 +1,9 @@
 name: ci
 
 on:
+  # CI runs locally before every push: GitHub runs only for a version tag or by hand.
   push:
-    branches: [main]
     tags: ['v*']
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -21,6 +20,8 @@ jobs:
   # their short mode here. The repository is public, so the standard hosted
   # runners, macOS and arm64 included, cost nothing.
   test:
+    # Tests run in local CI before the tag is pushed; here only when started by hand.
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -56,9 +57,10 @@ jobs:
   # which the marketplace installs from. Runs for a version tag (git tag v0.1.1 && git push --tags)
   # or by hand, not for every push: with no pinned version, every new plugin commit is an update
   # that every machine downloads (about 90 MB), so docs-only pushes must not publish.
+  # A tag build skips the tests (local CI ran them); a by-hand run still needs them to pass.
   plugin:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    needs: test
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
+    needs: [build, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
