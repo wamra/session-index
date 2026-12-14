@@ -147,6 +147,32 @@ func openStore() (*store.Store, error) {
 	return openStoreWith(dbPath(), true, noteWriter)
 }
 
+// readRetryWindow bounds how long openReadOnly waits for a schema that a
+// writer is still creating (a var so tests can shorten it).
+var readRetryWindow = 2 * time.Second
+
+// schemaChanged reports a SQLite "schema has changed" failure, which a reader
+// gets when a writer alters the schema during its open.
+func schemaChanged(err error) bool {
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "schema has changed") || strings.Contains(s, "sqlite_schema")
+}
+
+// openReadOnlyOnce opens the archive read-only once and reads what is still
+// to be upgraded; the store is nil when the open failed.
+func openReadOnlyOnce(p string) (*store.Store, store.Upgrade, error) {
+	st, err := store.OpenReadOnly(p)
+	if err != nil {
+		return nil, store.Upgrade{}, err
+	}
+	u, err := store.PendingUpgrade(context.Background(), st.DB())
+	if err != nil {
+		st.Close()
+		return nil, store.Upgrade{}, err
+	}
+	return st, u, nil
+}
+
 // errNoArchive is returned by openReadOnly when there is no archive file: a
 // read never creates one.
 type errNoArchive struct{ path string }
@@ -169,14 +195,32 @@ func openReadOnly(cmd string, notes io.Writer) (*store.Store, error) {
 		}
 		return nil, err
 	}
-	st, err := store.OpenReadOnly(p)
-	if err != nil {
-		return nil, err
-	}
-	u, err := store.PendingUpgrade(context.Background(), st.DB())
-	if err != nil {
-		st.Close()
-		return nil, err
+	// The first writer creates the schema and adds columns in separate steps,
+	// so a reader that arrives meanwhile sees an incomplete one. Open again and
+	// re-check for a short time before reporting it.
+	var st *store.Store
+	var u store.Upgrade
+	deadline := time.Now().Add(readRetryWindow)
+	for {
+		var err error
+		st, u, err = openReadOnlyOnce(p)
+		retry := err != nil && schemaChanged(err)
+		if err != nil && !retry {
+			return nil, err
+		}
+		if err == nil && !u.Empty && len(u.Missing) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+		if st != nil {
+			st.Close()
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if u.Empty {
 		st.Close()

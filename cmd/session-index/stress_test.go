@@ -449,10 +449,10 @@ func expectedFailure(role, msg string) string {
 		return "locked or busy"
 	case strings.Contains(msg, ".migrating exists"), strings.Contains(msg, "being encrypted or decrypted"):
 		return "encrypt or decrypt running or interrupted"
-	case role == "search" && strings.Contains(msg, " lacks table "):
+	case role == "search" && strings.Contains(msg, " lacks "):
 		return "archive still being created (a read never completes it)"
-	case role == "search" && strings.Contains(msg, "no archive at"):
-		return "no archive yet (a read never creates it)"
+	case role == "search" && (strings.Contains(msg, "no archive") || strings.Contains(msg, "searching the peer archives only")):
+		return "no own archive yet (a read never creates it), peers only or none usable"
 	case strings.Contains(msg, "embed running, retry"), strings.Contains(msg, "already running"):
 		return "another instance running"
 	case role == "doctor":

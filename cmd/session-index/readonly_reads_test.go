@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wamra/session-index/internal/store"
 )
@@ -91,6 +93,8 @@ func TestReadCommandsDoNotCreateArchive(t *testing.T) {
 // ingest) is refused by every read with the command that upgrades it, and is
 // left as it is.
 func TestReadCommandsRefuseOlderSchema(t *testing.T) {
+	defer func(d time.Duration) { readRetryWindow = d }(readRetryWindow)
+	readRetryWindow = 0
 	_, db := seedRoot(t)
 	if code, _, e := runCLI(t, "sweep"); code != 0 {
 		t.Fatalf("sweep %d %s", code, e)
@@ -133,6 +137,8 @@ func TestReadCommandsRefuseOlderSchema(t *testing.T) {
 // the command that converts it; nothing is converted by a read, and no read
 // returns a partial result without saying so.
 func TestReadCommandsOnVec0Archive(t *testing.T) {
+	defer func(d time.Duration) { readRetryWindow = d }(readRetryWindow)
+	readRetryWindow = 0
 	_, db := seedRoot(t)
 	installLegacyArchive(t, db)
 	cfg := filepath.Join(t.TempDir(), "config.json")
@@ -193,4 +199,38 @@ func TestSearchPeersOnlyWithoutOwnArchive(t *testing.T) {
 	if _, err := os.Stat(filepath.Dir(db)); err == nil {
 		t.Fatal("the own archive directory was created")
 	}
+}
+
+// A reader that arrives while the first writer is still creating the schema
+// waits for it (bounded) instead of failing.
+func TestReadWaitsForSchemaBeingCreated(t *testing.T) {
+	_, db := seedRoot(t)
+	if code, _, e := runCLI(t, "sweep"); code != 0 {
+		t.Fatalf("sweep %d %s", code, e)
+	}
+	w, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.DB().Exec(`DROP TABLE usage`); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	defer func(d time.Duration) { readRetryWindow = d }(readRetryWindow)
+	readRetryWindow = 10 * time.Second
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(400 * time.Millisecond)
+		st, err := store.Open(db) // the writer finishing the schema
+		if err == nil {
+			st.Close()
+		}
+	}()
+	st, err := openReadOnly("test", io.Discard)
+	<-done
+	if err != nil {
+		t.Fatalf("the reader did not wait for the schema: %v", err)
+	}
+	st.Close()
 }
