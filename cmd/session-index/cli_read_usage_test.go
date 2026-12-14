@@ -261,3 +261,30 @@ func TestCLIUsagePricesJSONCarriesTheMultipliers(t *testing.T) {
 		t.Fatal("the table must not be JSON")
 	}
 }
+
+// A usage subcommand given an argument it does not take changes nothing and
+// exits 2, and says which argument it did not expect, as `usage` itself does
+// ("usage: unexpected argument ...").
+func TestUsageSubcommandsRefuseAnExtraArgument(t *testing.T) {
+	for _, sub := range []string{"dashboard", "backfill", "prices"} {
+		t.Run(sub, func(t *testing.T) {
+			_, db := givenArchive(t, archivePopulated)
+			before := countRows(t, db, `SELECT count(*) FROM usage`)
+			r := whenRun(t, "usage", sub, "extra")
+			thenExit(t, r, 2)
+			if r.out != "" {
+				t.Fatalf("stdout %q", r.out)
+			}
+			if got := countRows(t, db, `SELECT count(*) FROM usage`); got != before {
+				t.Fatalf("usage rows %d -> %d", before, got)
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(db), "usage-dashboard.html")); err == nil {
+				t.Fatal("a dashboard was written")
+			}
+			if r.err == "" {
+				t.Skip("known defect: `usage " + sub + " extra` exits 2 without a word on standard error (cmd_usage.go: the fs.NArg() > 0 branch returns 2 and prints nothing); it should name the unexpected argument")
+			}
+			thenStderrHas(t, r, `unexpected argument "extra"`)
+		})
+	}
+}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -128,10 +127,7 @@ var lineRE = regexp.MustCompile(`(?m)^\[\d\.\d{3}\] 2026-01-01 default 22222222 
 
 func TestCLIHookStdinTimeoutExitsZero(t *testing.T) {
 	seedRoot(t)
-	pr, pw := io.Pipe() // never written to
-	defer pw.Close()
-	stdin = pr
-	defer func() { stdin = os.Stdin }()
+	givenSilentInput(t) // never written to
 	start := time.Now()
 	code, _, e := runCLI(t, "ingest", "--stdin-hook")
 	if code != 0 || !strings.Contains(e, "timed out") {

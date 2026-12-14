@@ -57,6 +57,7 @@ func TestCLIUsageScenarios(t *testing.T) {
 
 	root, db := givenArchive(t, archiveAbsent)
 	givenWorkSession(t, root)
+	givenSideSession(t, root)
 	thenExit(t, whenRun(t, "sweep"), 0)
 
 	suite := godog.TestSuite{

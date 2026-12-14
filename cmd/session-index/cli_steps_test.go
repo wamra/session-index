@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -101,6 +103,34 @@ func whenRunWithInput(t *testing.T, input string, args ...string) cliResult {
 	return whenRun(t, args...)
 }
 
+// silentInput is a standard input on which nothing ever arrives.
+type silentInput struct {
+	once    sync.Once
+	reading chan struct{} // closed when the command starts to read
+	release chan struct{} // closed when the test ends
+}
+
+func (s *silentInput) Read([]byte) (int, error) {
+	s.once.Do(func() { close(s.reading) })
+	<-s.release
+	return 0, io.EOF
+}
+
+// givenSilentInput makes standard input a stream that stays open and empty
+// until the test ends. The command reads it in a goroutine that outlives the
+// command's own timeout, so the step puts standard input back only after
+// that goroutine has picked the stream up, and lets it end afterwards.
+func givenSilentInput(t *testing.T) {
+	t.Helper()
+	s := &silentInput{reading: make(chan struct{}), release: make(chan struct{})}
+	stdin = s
+	t.Cleanup(func() {
+		<-s.reading
+		stdin = os.Stdin
+		close(s.release)
+	})
+}
+
 // thenExit fails unless the run ended with the wanted exit code.
 func thenExit(t *testing.T, r cliResult, want int) {
 	t.Helper()
@@ -169,6 +199,23 @@ func givenWorkSession(t *testing.T, root string) {
 		req("w4", "msg_opus", "claude-opus-5-5", ""),
 		req("w5", "msg_haiku", "claude-haiku-4-5", "Explore"),
 		fmt.Sprintf(`{"type":"ai-title","aiTitle":"Okapi parser rename","sessionId":%q}`, workSID),
+	)
+}
+
+// sideSID is the session of givenSideSession.
+const sideSID = "44444444-4444-4444-4444-444444444444"
+
+// givenSideSession adds to root, in project folder "side", a session titled
+// "Wombat cache tuning" with one API request of one million input and one
+// million output tokens by the main thread on claude-sonnet-4-5, made at
+// 2026-02-10T00:00:00Z: the first instant of that day, week (Monday
+// 2026-02-09) and month in UTC. It does not sweep.
+func givenSideSession(t *testing.T, root string) {
+	t.Helper()
+	givenTranscript(t, root, "side", sideSID,
+		userLine(sideSID, "s1", "2026-02-09T23:59:00Z", "Tune the wombat cache"),
+		fmt.Sprintf(`{"type":"assistant","uuid":"s2","sessionId":%q,"timestamp":"2026-02-10T00:00:00Z","message":{"role":"assistant","id":"msg_sonnet","model":"claude-sonnet-4-5","usage":{"input_tokens":1000000,"output_tokens":1000000},"content":[{"type":"text","text":"tuning the wombat cache"}]}}`, sideSID),
+		fmt.Sprintf(`{"type":"ai-title","aiTitle":"Wombat cache tuning","sessionId":%q}`, sideSID),
 	)
 }
 

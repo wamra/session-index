@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,10 +41,7 @@ func TestIngestHookNeverFails(t *testing.T) {
 	})
 	t.Run("standard input never arrives", func(t *testing.T) {
 		_, db := givenArchive(t, archiveAbsent)
-		pr, pw := io.Pipe()
-		defer pw.Close()
-		stdin = pr
-		t.Cleanup(func() { stdin = os.Stdin })
+		givenSilentInput(t)
 		r := whenRun(t, "ingest", "--stdin-hook")
 		thenExit(t, r, 0)
 		thenStderrHas(t, r, "session-index: timed out waiting for hook stdin; skipping")
