@@ -47,6 +47,9 @@ func restoredFiles(id, options string) []profileFile {
 // restores, and the destination and its state apply to every id alike, so
 // every pair of levels is enough.
 func TestRestoreSelectionMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes several seconds")
+	}
 	ids := map[string]string{
 		"session": sid, "memory": "memory:proj", "plans": "plans:p", "one-plan": "plans:p/b.md",
 		"paste-cache": "paste-cache:p", "tasks": "tasks:p", "uploads": "uploads:p",

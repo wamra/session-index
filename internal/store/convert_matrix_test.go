@@ -75,6 +75,9 @@ var convertMatrix = matrixtest.Matrix{
 }
 
 func TestConvertMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes several seconds")
+	}
 	ctx := context.Background()
 	matrixtest.Run(t, convertMatrix, func(t *testing.T, c matrixtest.Combo) {
 		want := convertOracle(c)

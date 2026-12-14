@@ -48,6 +48,9 @@ func expectRun(c matrixtest.Combo) runExpect {
 // item never tried, one parked by an earlier run, and one parked and released
 // with RetryFailed.
 func TestRunMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes several seconds")
+	}
 	m := matrixtest.Matrix{
 		Name: "summarize run",
 		Dims: []matrixtest.Dim{

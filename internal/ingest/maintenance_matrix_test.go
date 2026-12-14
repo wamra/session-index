@@ -238,6 +238,9 @@ var maintenanceOps = map[string]maintenanceOp{
 // does not make must not disturb it. Full: which pass makes which write is
 // the interaction under test.
 func TestMaintenanceFaultMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes several seconds")
+	}
 	faults := []string{"none", "cancelled",
 		"insert:messages", "insert:chunks", "insert:sessions", "insert:file_changes", "insert:tool_outputs", "insert:meta",
 		"delete:chunks", "delete:file_changes", "delete:summaries",

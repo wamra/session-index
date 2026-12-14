@@ -19,8 +19,10 @@ table tests of a package.
 - `internal/keys/matrix_test.go`: `givenEditedKeyFile`, `givenKeyDir`, `givenKeyFile`
 - `internal/paths/matrix_test.go`: `givenTree`, `thenVisited`
 - `internal/ingest/steps_test.go`: `givenAppended`, `givenFailingWrite`, `givenMissingTable`, `givenProfileTree`, `givenTranscript`, `thenCount`, `thenInBackoff`, `thenLossless`, `thenNotInBackoff`, `thenRows`, `whenIngested`, `whenIngestFails`, `whenSwept`
+- `internal/restore/edge_test.go`: `givenAsset`
 - `internal/restore/steps_test.go`: `givenArchivedProfile`, `givenOriginalsGone`, `thenMtime`, `thenPlaced`, `thenRefused`, `thenTreeHolds`
 - `internal/store/steps_test.go`: `givenArchiveFile`, `givenBareArchive`, `givenClosedDB`, `givenKey`, `givenKeyDir`, `givenMarker`, `givenOpen`, `thenCount`, `thenErrHas`, `thenErrIs`, `thenFileState`, `thenNoLeftovers`, `thenSeedIntact`, `whenOpened`
+- `internal/store/fault_driver_test.go`, `internal/store/fault_sweep_test.go`: a database driver that fails a chosen statement (`openFaulty`, `sqlFaults`), and the sweep that fails each statement of an operation in turn
 - `internal/search/steps_test.go`: `givenEmbedder`, `givenIndex`, `thenChunkSet`, `thenChunksInOrder`, `thenRoute`, `whenSearch`
 - `internal/provider/steps_test.go`: `givenBedrock`, `givenProvider`, `thenAttempts`, `thenErrorMentions`, `thenOneVector`, `thenSentWithPrefix`, `whenOperation`
 - `internal/summarize/steps_test.go`: `givenParked`, `givenSummarizer`, `thenPending`, `thenSent`, `thenSummaryRow`, `whenRun`
@@ -197,54 +199,6 @@ Combinations:
 - watermark=at-last-line,full=no,history=some
 - watermark=at-last-line,full=yes,history=some
 
-### asset classification
-
-Test: `TestClassifyAssetMatrix`. Strategy: full factorial. Combinations run: 36 of 36 possible (36 after exclusions).
-
-| Dimension | Levels |
-|---|---|
-| place | outside-root, in-root, in-project, memory, below-memory, in-session, tool-results, workflows, wf-folder |
-| name | notes.md, agent.meta.json, out.txt, log.jsonl |
-
-Combinations:
-
-- place=outside-root,name=notes.md
-- place=outside-root,name=agent.meta.json
-- place=outside-root,name=out.txt
-- place=outside-root,name=log.jsonl
-- place=in-root,name=notes.md
-- place=in-root,name=agent.meta.json
-- place=in-root,name=out.txt
-- place=in-root,name=log.jsonl
-- place=in-project,name=notes.md
-- place=in-project,name=agent.meta.json
-- place=in-project,name=out.txt
-- place=in-project,name=log.jsonl
-- place=memory,name=notes.md
-- place=memory,name=agent.meta.json
-- place=memory,name=out.txt
-- place=memory,name=log.jsonl
-- place=below-memory,name=notes.md
-- place=below-memory,name=agent.meta.json
-- place=below-memory,name=out.txt
-- place=below-memory,name=log.jsonl
-- place=in-session,name=notes.md
-- place=in-session,name=agent.meta.json
-- place=in-session,name=out.txt
-- place=in-session,name=log.jsonl
-- place=tool-results,name=notes.md
-- place=tool-results,name=agent.meta.json
-- place=tool-results,name=out.txt
-- place=tool-results,name=log.jsonl
-- place=workflows,name=notes.md
-- place=workflows,name=agent.meta.json
-- place=workflows,name=out.txt
-- place=workflows,name=log.jsonl
-- place=wf-folder,name=notes.md
-- place=wf-folder,name=agent.meta.json
-- place=wf-folder,name=out.txt
-- place=wf-folder,name=log.jsonl
-
 ### cli-config-set
 
 Test: `TestCLIConfigSetMatrix`. Strategy: full factorial. Combinations run: 30 of 36 possible (30 after exclusions).
@@ -369,6 +323,54 @@ Combinations:
 - command=usage-prices,format=json,archive=empty,flags=unknown
 - command=usage-prices,format=json,archive=populated,flags=valid
 - command=usage-prices,format=json,archive=populated,flags=unknown
+
+### asset classification
+
+Test: `TestClassifyAssetMatrix`. Strategy: full factorial. Combinations run: 36 of 36 possible (36 after exclusions).
+
+| Dimension | Levels |
+|---|---|
+| place | outside-root, in-root, in-project, memory, below-memory, in-session, tool-results, workflows, wf-folder |
+| name | notes.md, agent.meta.json, out.txt, log.jsonl |
+
+Combinations:
+
+- place=outside-root,name=notes.md
+- place=outside-root,name=agent.meta.json
+- place=outside-root,name=out.txt
+- place=outside-root,name=log.jsonl
+- place=in-root,name=notes.md
+- place=in-root,name=agent.meta.json
+- place=in-root,name=out.txt
+- place=in-root,name=log.jsonl
+- place=in-project,name=notes.md
+- place=in-project,name=agent.meta.json
+- place=in-project,name=out.txt
+- place=in-project,name=log.jsonl
+- place=memory,name=notes.md
+- place=memory,name=agent.meta.json
+- place=memory,name=out.txt
+- place=memory,name=log.jsonl
+- place=below-memory,name=notes.md
+- place=below-memory,name=agent.meta.json
+- place=below-memory,name=out.txt
+- place=below-memory,name=log.jsonl
+- place=in-session,name=notes.md
+- place=in-session,name=agent.meta.json
+- place=in-session,name=out.txt
+- place=in-session,name=log.jsonl
+- place=tool-results,name=notes.md
+- place=tool-results,name=agent.meta.json
+- place=tool-results,name=out.txt
+- place=tool-results,name=log.jsonl
+- place=workflows,name=notes.md
+- place=workflows,name=agent.meta.json
+- place=workflows,name=out.txt
+- place=workflows,name=log.jsonl
+- place=wf-folder,name=notes.md
+- place=wf-folder,name=agent.meta.json
+- place=wf-folder,name=out.txt
+- place=wf-folder,name=log.jsonl
 
 ### encrypt or decrypt an archive
 

@@ -191,6 +191,9 @@ func encryptOracle(c matrixtest.Combo) encryptOutcome {
 }
 
 func TestEncryptionCommandMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes several seconds")
+	}
 	// Full: the outcome of a command depends on the archive state and the
 	// passphrase together (a passphrase matters only in some states).
 	m := matrixtest.Matrix{

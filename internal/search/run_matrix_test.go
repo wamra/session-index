@@ -151,6 +151,9 @@ func runCombination(t *testing.T, c matrixtest.Combo) {
 // the route: the mode, the shape of the query, whether the embedder answers
 // and whether the chunks are embedded yet.
 func TestRunRoutingMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes several seconds")
+	}
 	m := matrixtest.Matrix{
 		Name: "search routing",
 		Dims: []matrixtest.Dim{

@@ -249,6 +249,9 @@ func readOracle(c matrixtest.Combo) readExpect {
 // Every reading command, in both output formats, against every archive state,
 // with and without a flag the command does not have.
 func TestCLIReadCommandMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes several seconds")
+	}
 	m := matrixtest.Matrix{
 		Name: "cli-read-commands",
 		Dims: []matrixtest.Dim{
