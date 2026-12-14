@@ -89,3 +89,27 @@ jobs:
           fi
           git commit -q -m "Plugin build of ${GITHUB_REF_NAME} (${GITHUB_SHA::7})"
           git push -f "$remote" plugin
+
+  # The release page of a version tag. Its text is docs/releases/<tag>.md, which
+  # scripts/release-notes.sh writes from the local coverage run and which is committed before the tag.
+  release-page:
+    if: ${{ !cancelled() && needs.plugin.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: plugin
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Create or update the release page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          [ -s "$notes" ] || { echo "$notes is missing: write it with scripts/release-notes.sh before the tag" >&2; exit 1; }
+          if grep -q '^EDIT:' "$notes"; then echo "$notes still has an EDIT: line" >&2; exit 1; fi
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+              --notes-file "$notes" --verify-tag
+          fi
