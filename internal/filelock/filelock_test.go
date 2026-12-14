@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -67,12 +68,19 @@ func TestFileKeepsTheHoldersState(t *testing.T) {
 // A refused Try keeps nothing open: a process that polls a held lock must
 // not run out of file descriptors.
 func TestRefusedTryLeavesNoFileOpen(t *testing.T) {
-	openFiles := func() int {
-		entries, err := os.ReadDir("/dev/fd")
+	if runtime.GOOS == "windows" {
+		t.Skip("a Windows handle is not a small number that is given out again, so a handle left open cannot be seen this way")
+	}
+	// The system gives a new file the lowest descriptor that is free: when
+	// the refused attempts left nothing open, the next file gets the same
+	// descriptor as a file opened and closed before them.
+	nextDescriptor := func() uintptr {
+		f, err := os.Open(os.DevNull)
 		if err != nil {
-			t.Skip("this system does not list a process's open files under /dev/fd")
+			t.Fatal(err)
 		}
-		return len(entries)
+		defer f.Close()
+		return f.Fd()
 	}
 	p := filepath.Join(t.TempDir(), "job.lock")
 	held, err := Try(p)
@@ -80,14 +88,14 @@ func TestRefusedTryLeavesNoFileOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Release()
-	before := openFiles()
+	before := nextDescriptor()
 	for i := 0; i < 20; i++ {
 		if _, err := Try(p); !errors.Is(err, ErrLocked) {
 			t.Fatalf("Try %d: %v", i, err)
 		}
 	}
-	if after := openFiles(); after != before {
-		t.Errorf("%d files open after 20 refused attempts, %d before", after, before)
+	if after := nextDescriptor(); after != before {
+		t.Errorf("the next free descriptor is %d after 20 refused attempts, %d before: files were left open", after, before)
 	}
 }
 

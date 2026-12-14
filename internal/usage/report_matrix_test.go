@@ -338,3 +338,28 @@ func TestLoadKindFilterIsAnExactMatch(t *testing.T) {
 		}
 	}
 }
+
+// The bounds hold for a timestamp written without a fraction or a zone mark
+// as well: such a row is at its instant, so "since" that instant keeps it
+// and "until" that instant ("only usage before") does not.
+func TestLoadTimeBoundsOnABareTimestamp(t *testing.T) {
+	db := givenArchive(t)
+	givenSession(t, db, "s1-aaaa", "/w/Alpha", "First", "")
+	givenFile(t, db, 1, "s1-aaaa", "main", "", "mac")
+	givenUsage(t, db, Row{MessageID: "bare", Part: PartMain, Model: "claude-opus-5-5", TS: "2026-03-04T10:00:00", Input: 1}, 1, 1, "s1-aaaa")
+	at := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		f    Filter
+		want int
+	}{
+		"since its instant":      {Filter{Since: at}, 1},
+		"since a second later":   {Filter{Since: at.Add(time.Second)}, 0},
+		"until its instant":      {Filter{Until: at}, 0},
+		"until a second later":   {Filter{Until: at.Add(time.Second)}, 1},
+		"until a second earlier": {Filter{Until: at.Add(-time.Second)}, 0},
+	} {
+		if got := len(whenLoaded(t, db, tc.f)); got != tc.want {
+			t.Errorf("%s: %d rows, want %d", name, got, tc.want)
+		}
+	}
+}

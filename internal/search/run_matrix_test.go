@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/wamra/session-index/internal/matrixtest"
 	"github.com/wamra/session-index/internal/provider"
@@ -281,4 +282,26 @@ func TestHybridFusesTextRankWithVectorRank(t *testing.T) {
 	// With K=2 only the best two of that order come back.
 	r = whenSearch(t, st, givenEmbedder(t, true), fixtureQueries["identifier"], Opts{Mode: "hybrid", K: 2})
 	thenChunksInOrder(t, r, []int64{1, 2})
+}
+
+// The since time is inclusive on every route: chunk 4 was written exactly at
+// sinceBound and is kept, chunk 5 one second earlier is not, and one second
+// later chunk 4 is gone as well. Chunk 2 is a day later than the bound.
+func TestSinceKeepsAChunkWrittenAtTheBound(t *testing.T) {
+	st := givenIndex(t, indexVectors)
+	for _, tc := range []struct {
+		mode, query string
+	}{
+		{"fts", "any word"},
+		{"fts", "words reversed"},
+		{"vector", "words"},
+		{"hybrid", "any word"},
+	} {
+		t.Run(tc.mode+" "+tc.query, func(t *testing.T) {
+			r := whenSearch(t, st, givenEmbedder(t, true), fixtureQueries[tc.query], Opts{Mode: tc.mode, K: 10, Since: sinceBound})
+			thenChunkSet(t, r, []int64{2, 4})
+			r = whenSearch(t, st, givenEmbedder(t, true), fixtureQueries[tc.query], Opts{Mode: tc.mode, K: 10, Since: sinceBound.Add(time.Second)})
+			thenChunkSet(t, r, []int64{2})
+		})
+	}
 }
