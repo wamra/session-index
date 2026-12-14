@@ -129,6 +129,7 @@ func TestChunkTextsSkipsEmptyParagraphs(t *testing.T) {
 }
 
 func TestSetBackoffKeepsThePositiveValue(t *testing.T) {
+	// backoffBase is a package variable: this test must not call t.Parallel.
 	old := backoffBase
 	t.Cleanup(func() { backoffBase = old })
 	SetBackoff(2 * time.Second)
@@ -146,6 +147,7 @@ func TestSetBackoffKeepsThePositiveValue(t *testing.T) {
 // The wait before a transcript is read again doubles with every failure in
 // a row and never exceeds an hour.
 func TestFileFailureBackoffGrows(t *testing.T) {
+	// backoffBase is a package variable: this test must not call t.Parallel.
 	old := backoffBase
 	t.Cleanup(func() { backoffBase = old })
 	backoffBase = 30 * time.Second
@@ -252,6 +254,7 @@ func TestSweepErrors(t *testing.T) {
 		for _, name := range []string{"a.json", "b.json"} {
 			write(t, filepath.Join(root, "proj", name), `{"too":"large"}`, false)
 		}
+		// MaxAssetBytes and Stderr are package variables: this test must not call t.Parallel.
 		oldMax, oldErr := MaxAssetBytes, Stderr
 		t.Cleanup(func() { MaxAssetBytes, Stderr = oldMax, oldErr })
 		MaxAssetBytes = 4

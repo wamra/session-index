@@ -130,6 +130,9 @@ const (
 // stores it again depends on what changed since the last one. Full: 36
 // combinations; the kind decides the derived rows that a change must replace.
 func TestAssetSweepMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("every combination opens an archive of its own: several seconds on a busy machine")
+	}
 	m := matrixtest.Matrix{
 		Name: "asset-sweep",
 		Dims: []matrixtest.Dim{
@@ -270,6 +273,7 @@ func TestAssetFaultMatrix(t *testing.T) {
 // The wait before an asset is retried doubles with every failure in a row
 // and never exceeds an hour; a long reason is cut to 200 bytes.
 func TestAssetFailureBackoffGrows(t *testing.T) {
+	// backoffBase is a package variable: this test must not call t.Parallel.
 	old := backoffBase
 	t.Cleanup(func() { backoffBase = old })
 	backoffBase = 30 * time.Second

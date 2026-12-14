@@ -23,6 +23,7 @@ func requestLine(sid, uuid, msg, model, ts string, in, out int) string {
 // prefix under --by project, the latest groups under --limit for a time
 // dimension, and a line for tokens of a Claude model that has no list price.
 func TestCLIUsageTableShapes(t *testing.T) {
+	// time.Local belongs to the whole process: this test must not call t.Parallel.
 	oldLocal := time.Local
 	time.Local = time.UTC
 	t.Cleanup(func() { time.Local = oldLocal })

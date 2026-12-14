@@ -51,6 +51,7 @@ func (w *cliWorld) report() (usageReport, error) {
 func TestCLIUsageScenarios(t *testing.T) {
 	// The report's day, week and month keys and the --since and --until dates
 	// are local: fix the zone so the dates of the feature hold everywhere.
+	// time.Local belongs to the whole process: this test must not call t.Parallel.
 	oldLocal := time.Local
 	time.Local = time.UTC
 	t.Cleanup(func() { time.Local = oldLocal })

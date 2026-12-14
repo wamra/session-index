@@ -334,6 +334,7 @@ func TestProfileScanWithOtherFilters(t *testing.T) {
 	} {
 		for _, scanMax := range []int{exactScanMax, 0} {
 			t.Run(fmt.Sprintf("%s, scan limit %d", tc.name, scanMax), func(t *testing.T) {
+				// exactScanMax is a package variable: this test must not call t.Parallel.
 				old := exactScanMax
 				exactScanMax = scanMax
 				t.Cleanup(func() { exactScanMax = old })

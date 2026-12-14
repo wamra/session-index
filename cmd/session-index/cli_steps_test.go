@@ -15,6 +15,10 @@ import (
 // code, standard output, standard error). Every step works in temp folders:
 // the home folder, the archive, the transcript root, the config file and the
 // key folder are all private to the test.
+//
+// The steps set the environment and package variables of the command
+// (standard input, the retry window and the like), which belong to the whole
+// process: no test that uses them may call t.Parallel.
 
 // Archive states of givenArchive.
 const (

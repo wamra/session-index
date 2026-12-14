@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -35,7 +36,8 @@ func (s *scriptedSummarizer) Summarize(context.Context, string, string, int) (st
 func (s *scriptedSummarizer) Fingerprint() string          { return "scripted:model" }
 func (s *scriptedSummarizer) Health(context.Context) error { return nil }
 
-// summarizeCount is how many summarizer requests today's cap has counted.
+// summarizeCount is how many summarizer requests the daily cap has counted
+// in the archive of the test.
 func summarizeCount(t *testing.T) int {
 	t.Helper()
 	st, err := store.OpenReadOnly(dbPath())
@@ -43,11 +45,25 @@ func summarizeCount(t *testing.T) int {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	n, err := store.UsageToday(context.Background(), st.DB(), store.UsageSummarize, time.Now())
-	if err != nil {
-		t.Fatal(err)
+	return countedSummaries(t, st.DB())
+}
+
+// countedSummaries reads the summarizer counter of db. The counter is kept
+// per UTC day and the archive of a test is minutes old at most, so the count
+// of this day and of the day before are added: a run that crosses midnight
+// between the command and the check reads the same number.
+func countedSummaries(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	now := time.Now()
+	total := 0
+	for _, day := range []time.Time{now, now.Add(-24 * time.Hour)} {
+		n, err := store.UsageToday(context.Background(), db, store.UsageSummarize, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += n
 	}
-	return n
+	return total
 }
 
 // `open` asks the summarizer about the newest main sessions, newest first,
@@ -192,13 +208,13 @@ func TestOpenRunAnswersAndCounter(t *testing.T) {
 	if code := openRun(ctx, st, nil, sum, provider.SummarizeConfig{}, sessions[1:2], false, &out, &errw); code != 0 {
 		t.Fatalf("openRun %d", code)
 	}
-	if n, err := store.UsageToday(ctx, st.DB(), store.UsageSummarize, time.Now()); err != nil || n != 1 {
-		t.Fatalf("%d requests counted (%v), want 1", n, err)
+	if n := countedSummaries(t, st.DB()); n != 1 {
+		t.Fatalf("%d requests counted, want 1", n)
 	}
 	if err := addSummarizeUsage(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := store.UsageToday(ctx, st.DB(), store.UsageSummarize, time.Now()); n != 2 {
+	if n := countedSummaries(t, st.DB()); n != 2 {
 		t.Fatalf("%d requests counted after addSummarizeUsage, want 2", n)
 	}
 }

@@ -99,6 +99,9 @@ func chunksOf(specs ...lineSpec) int {
 // (the line decides the derived rows, the shape their kind, the pass which
 // records are live), so every pair of levels is enough.
 func TestIngestLineMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("every combination opens an archive of its own: several seconds on a busy machine")
+	}
 	m := matrixtest.Matrix{
 		Name: "ingest-line",
 		Dims: []matrixtest.Dim{

@@ -58,6 +58,9 @@ func expectDrain(c matrixtest.Combo) drainExpect {
 // TestDrainMatrix drains every queue size with every kind of embedder
 // answer, with the lock free or held and the daily cap open or used up.
 func TestDrainMatrix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("every combination opens an archive of its own: several seconds on a busy machine")
+	}
 	m := matrixtest.Matrix{
 		Name: "embed drain",
 		Dims: []matrixtest.Dim{
