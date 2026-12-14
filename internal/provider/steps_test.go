@@ -24,6 +24,7 @@ const (
 	replyOK            = "ok"
 	replyUnauthorized  = "unauthorized"     // HTTP 401, or Bedrock AccessDeniedException
 	replyThrottledOnce = "throttled once"   // HTTP 429 (Bedrock ThrottlingException) for the first request, then ok
+	replyThrottled     = "throttled"        // HTTP 429 (Bedrock ThrottlingException) for every request
 	replyServerError   = "server error"     // HTTP 500, or Bedrock InternalServerException
 	replyMalformed     = "malformed"        // a 200 whose body is not the expected document
 	replyWrongDims     = "wrong dimensions" // a 200 with vectors of another size than configured
@@ -67,6 +68,12 @@ type providerUnderTest struct {
 	attempts func() int
 	// input is the first text of the last embedding request.
 	input func() string
+	// asked is the method and path of the last request for the operation
+	// ("" for Bedrock, whose fake is an API and not a server).
+	asked func() string
+	// maxTokens is the answer length the last summary request allowed, as the
+	// driver's wire format names it (0: none was sent).
+	maxTokens func() int
 }
 
 // givenProvider builds the drivers of kind against a fake that gives reply
@@ -79,6 +86,9 @@ func givenProvider(t *testing.T, kind, op, reply string) providerUnderTest {
 	var calls atomic.Int32
 	var input atomic.Value
 	input.Store("")
+	var asked atomic.Value
+	asked.Store("")
+	var maxTokens atomic.Int64
 	health := op == opEmbedderHealth || op == opSummarizerHealth
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/tags" && !(kind == Ollama && health) {
@@ -91,7 +101,11 @@ func givenProvider(t *testing.T, kind, op, reply string) providerUnderTest {
 			return
 		}
 		n := calls.Add(1)
+		asked.Store(r.Method + " " + r.URL.RequestURI())
 		switch {
+		case reply == replyThrottled:
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
 		case reply == replyUnauthorized:
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -111,12 +125,17 @@ func givenProvider(t *testing.T, kind, op, reply string) providerUnderTest {
 		}
 		vec, _ := json.Marshal(stepVector(dims))
 		var body struct {
-			Input []string `json:"input"`
+			Input     []string `json:"input"`
+			MaxTokens int64    `json:"max_tokens"`
+			Options   struct {
+				NumPredict int64 `json:"num_predict"`
+			} `json:"options"`
 		}
 		json.NewDecoder(r.Body).Decode(&body)
 		if len(body.Input) > 0 {
 			input.Store(body.Input[0])
 		}
+		maxTokens.Store(body.MaxTokens + body.Options.NumPredict)
 		switch r.URL.Path {
 		case "/api/embed":
 			fmt.Fprintf(w, `{"embeddings":[%s]}`, vec)
@@ -142,8 +161,10 @@ func givenProvider(t *testing.T, kind, op, reply string) providerUnderTest {
 		srv.Close()
 	}
 	p := providerUnderTest{
-		attempts: func() int { return int(calls.Load()) },
-		input:    func() string { return input.Load().(string) },
+		attempts:  func() int { return int(calls.Load()) },
+		input:     func() string { return input.Load().(string) },
+		asked:     func() string { return asked.Load().(string) },
+		maxTokens: func() int { return int(maxTokens.Load()) },
 	}
 	var err error
 	if kind != Anthropic {
@@ -166,9 +187,12 @@ func givenBedrock(t *testing.T, reply string) providerUnderTest {
 	var calls atomic.Int32
 	var input atomic.Value
 	input.Store("")
+	var maxTokens atomic.Int64
 	// fail is the error the reply stands for on request n (nil: answer).
 	fail := func(n int) error {
 		switch {
+		case reply == replyThrottled:
+			return &apiErr{"ThrottlingException", "slow down"}
 		case reply == replyUnauthorized:
 			return &apiErr{"AccessDeniedException", "no access"}
 		case reply == replyThrottledOnce && n == 1:
@@ -200,9 +224,12 @@ func givenBedrock(t *testing.T, reply string) providerUnderTest {
 			vec, _ := json.Marshal(stepVector(dims))
 			return &bedrockruntime.InvokeModelOutput{Body: []byte(`{"embedding":` + string(vec) + `}`)}, nil
 		},
-		converse: func(_ int, _ *bedrockruntime.ConverseInput) (*bedrockruntime.ConverseOutput, error) {
+		converse: func(_ int, in *bedrockruntime.ConverseInput) (*bedrockruntime.ConverseOutput, error) {
 			if err := fail(int(calls.Add(1))); err != nil {
 				return nil, err
+			}
+			if in.InferenceConfig != nil && in.InferenceConfig.MaxTokens != nil {
+				maxTokens.Store(int64(*in.InferenceConfig.MaxTokens))
 			}
 			if reply == replyMalformed {
 				return &bedrockruntime.ConverseOutput{}, nil // no message in the answer
@@ -218,6 +245,8 @@ func givenBedrock(t *testing.T, reply string) providerUnderTest {
 		summarizer: bedrockSum(t, api, "anthropic.claude-haiku"),
 		attempts:   func() int { return int(calls.Load()) },
 		input:      func() string { return input.Load().(string) },
+		asked:      func() string { return "" },
+		maxTokens:  func() int { return int(maxTokens.Load()) },
 	}
 }
 

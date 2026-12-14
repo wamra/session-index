@@ -45,6 +45,12 @@ func expectReply(c matrixtest.Combo) replyExpect {
 			return replyExpect{attempts: 2}
 		}
 		return replyExpect{is: ErrDown, attempts: 1}
+	case replyThrottled:
+		if retries {
+			// retry.go: three retries, so the request is sent at most 4 times.
+			return replyExpect{is: ErrDown, attempts: 4}
+		}
+		return replyExpect{is: ErrDown, attempts: 1}
 	case replyServerError:
 		return replyExpect{is: ErrDown, attempts: 1}
 	case replyServerDown:
@@ -67,6 +73,32 @@ func expectReply(c matrixtest.Combo) replyExpect {
 	return replyExpect{is: ErrMalformed, attempts: 1} // an unreadable model list
 }
 
+// expectRequest is the request each HTTP driver documents for an operation
+// (the endpoint named in the doc comment of the driver type and of its health
+// check). Bedrock goes through the AWS API and has no path.
+func expectRequest(kind, op string) string {
+	health := op == opEmbedderHealth || op == opSummarizerHealth
+	switch {
+	case kind == Bedrock:
+		return ""
+	case kind == Ollama && health:
+		return "GET /api/tags"
+	case kind == OpenAI && health:
+		return "GET /v1/models"
+	case kind == Anthropic && health:
+		return "GET /v1/models?limit=1"
+	case kind == Anthropic:
+		return "POST /v1/messages"
+	case kind == Ollama && op == opSummarize:
+		return "POST /api/chat"
+	case kind == Ollama:
+		return "POST /api/embed"
+	case op == opSummarize:
+		return "POST /v1/chat/completions"
+	}
+	return "POST /v1/embeddings"
+}
+
 // TestReplyMatrix runs every operation of every driver against every kind of
 // server reply.
 func TestReplyMatrix(t *testing.T) {
@@ -75,7 +107,7 @@ func TestReplyMatrix(t *testing.T) {
 		Dims: []matrixtest.Dim{
 			{Name: "provider", Levels: []string{Ollama, OpenAI, Anthropic, Bedrock}},
 			{Name: "operation", Levels: []string{opEmbedDocs, opEmbedQuery, opSummarize, opEmbedderHealth, opSummarizerHealth}},
-			{Name: "reply", Levels: []string{replyOK, replyUnauthorized, replyThrottledOnce, replyServerError, replyServerDown, replyMalformed, replyWrongDims}},
+			{Name: "reply", Levels: []string{replyOK, replyUnauthorized, replyThrottledOnce, replyThrottled, replyServerError, replyServerDown, replyMalformed, replyWrongDims}},
 		},
 		// Full: the outcome depends on the driver, the operation and the reply
 		// together (which requests retry, which read the body), and a
@@ -123,6 +155,9 @@ func TestReplyMatrix(t *testing.T) {
 		if r.err != nil {
 			t.Fatalf("the operation failed: %v", r.err)
 		}
+		if want := expectRequest(kind, op); p.asked() != want {
+			t.Fatalf("the server was asked %q, want %q", p.asked(), want)
+		}
 		dims := stepHTTPDims
 		if kind == Bedrock {
 			dims = stepTitanDims
@@ -137,6 +172,11 @@ func TestReplyMatrix(t *testing.T) {
 		case opSummarize:
 			if r.text != stepSummary {
 				t.Fatalf("summary %q, want %q (trimmed)", r.text, stepSummary)
+			}
+			// whenOperation asks for no particular length, so the documented
+			// default applies (provider.go: DefaultMaxTokens, 120).
+			if got := p.maxTokens(); got != 120 {
+				t.Fatalf("the request allowed an answer of %d tokens, want the default of 120", got)
 			}
 		}
 	})

@@ -316,6 +316,22 @@ func TestBackfillEmbed(t *testing.T) {
 	}
 }
 
+// backfill --embed archives everything and still exits 1 when the embedding
+// provider refuses the key: the lines are kept, the chunks stay pending.
+func TestBackfillEmbedReportsARefusedKey(t *testing.T) {
+	_, db := givenArchive(t, archiveAbsent)
+	srv := unauthorized(t)
+	t.Setenv("SA_TEST_KEY", "")
+	givenConfig(t, fmt.Sprintf(`{"embed":{"provider":"openai","base_url":%q,"model":"emb-model","dims":8,"api_key_env":"SA_TEST_KEY"}}`, srv.URL))
+	r := whenRun(t, "backfill", "--embed")
+	thenExit(t, r, 1)
+	thenStdoutHas(t, r, "archived 1 files: 2 new lines, 2 new chunks", "2 chunks pending embedding")
+	thenStderrHas(t, r, "authentication failed (HTTP 401) for openai at "+srv.URL+"; check SA_TEST_KEY (unset)")
+	if got := countRows(t, db, `SELECT count(*) FROM chunks WHERE embedded_at IS NULL`); got != 2 {
+		t.Fatalf("%d chunks pending, want 2: a chunk was parked or embedded", got)
+	}
+}
+
 // Records archived before message flags existed get them on the next sweep,
 // once.
 func TestSweepEnrichesEarlierRecords(t *testing.T) {

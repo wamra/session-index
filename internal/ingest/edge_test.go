@@ -109,6 +109,10 @@ func TestPlanHeading(t *testing.T) {
 		{"only blank lines", "\n\n  \n", ""},
 		{"empty", "", ""},
 		{"heading too long to repeat", "# " + strings.Repeat("x", maxPlanHeading), ""},
+		// The limit is 200 runes, the heading mark included, counted in runes and not bytes.
+		{"heading of exactly the limit", "# " + strings.Repeat("é", 198), "# " + strings.Repeat("é", 198)},
+		{"heading one rune over the limit", "# " + strings.Repeat("é", 199), ""},
+		{"spaces around the heading do not count", "  # " + strings.Repeat("é", 198) + "  \nbody", "# " + strings.Repeat("é", 198)},
 	} {
 		if got := planHeading(c.text); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
