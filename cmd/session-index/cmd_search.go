@@ -122,12 +122,19 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, err)
 		return 2
 	}
+	peers := searchPeers(dbs, errw)
 	st, err := openSearchStore(errw)
 	if err != nil {
-		fmt.Fprintf(errw, "open archive: %v\n", err)
-		return 1
+		var na errNoArchive
+		if !errors.As(err, &na) || len(peers) == 0 {
+			fmt.Fprintf(errw, "open archive: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(errw, "search: no own archive at %s yet (nothing is created); searching the peer archives only\n", na.path)
+		st = nil
+	} else {
+		defer st.Close()
 	}
-	defer st.Close()
 	ownName, _ := ownProfile()
 	cfg, err := loadConfig()
 	if err != nil {
@@ -142,7 +149,7 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	// EffectiveVecDims reads the chunk_vec DDL when meta.vec_dims is not set
 	// (a read-only open cannot migrate an older archive).
 	fallback := false
-	if sd, derr := store.EffectiveVecDims(st.DB()); derr == nil && sd > 0 && emb.Dims() > 0 && sd != emb.Dims() && *mode != "fts" {
+	if sd, derr := ownVecDims(st); derr == nil && sd > 0 && emb.Dims() > 0 && sd != emb.Dims() && *mode != "fts" {
 		me := &store.DimsMismatchError{Stored: sd, Config: emb.Dims()}
 		if *mode == "vector" {
 			fmt.Fprintf(errw, "search: %v (try --mode fts)\n", me)
@@ -155,7 +162,7 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	}
 	hits, route, err := search.Run(context.Background(), st, emb, strings.Join(pos, " "), search.Opts{
 		Mode: *mode, K: *k, Since: st0, Project: *project, Role: *role, Kind: *kind, PerSession: *perSession, Oldest: *oldest,
-		Profile: *profile, Peers: searchPeers(dbs, errw), OwnName: ownName,
+		Profile: *profile, Peers: peers, OwnName: ownName, OwnFingerprint: emb.Fingerprint(),
 		Warn: func(m string) { fmt.Fprintf(errw, "search: warning: %s\n", m) },
 	})
 	if err != nil {
@@ -398,4 +405,12 @@ func showFind(ctx context.Context, db *sql.DB, sid, needle string, out, errw io.
 		return 1
 	}
 	return 0
+}
+
+// ownVecDims is the vector size of the own archive, 0 when there is none.
+func ownVecDims(st *store.Store) (int, error) {
+	if st == nil {
+		return 0, nil
+	}
+	return store.EffectiveVecDims(st.DB())
 }

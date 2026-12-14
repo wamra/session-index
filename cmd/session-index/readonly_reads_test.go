@@ -159,3 +159,38 @@ func TestReadCommandsOnVec0Archive(t *testing.T) {
 		}
 	}
 }
+
+// With no own archive but a usable peer, search reads the peer alone, says so
+// and creates nothing; with no usable peer either it exits 1.
+func TestSearchPeersOnlyWithoutOwnArchive(t *testing.T) {
+	_, db := seedRoot(t)
+	if code, _, e := runCLI(t, "sweep"); code != 0 {
+		t.Fatalf("sweep %d %s", code, e)
+	}
+	peer := filepath.Join(t.TempDir(), "peer.sqlite")
+	if err := os.Rename(db, peer); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(db + "-wal")
+	os.Remove(db + "-shm")
+	if err := os.RemoveAll(filepath.Dir(db)); err != nil {
+		t.Fatal(err)
+	}
+	before := fileBytes(t, peer)
+	code, out, e := runCLI(t, "search", "zebrafish", "--mode", "fts", "--json", "--db", peer)
+	if code != 0 || !strings.Contains(out, tsid) || !strings.Contains(e, "no own archive") {
+		t.Fatalf("peer-only search: %d %q %q", code, out, e)
+	}
+	if _, err := os.Stat(filepath.Dir(db)); err == nil {
+		t.Fatal("the own archive directory was created")
+	}
+	if !bytes.Equal(before, fileBytes(t, peer)) {
+		t.Fatal("the peer file changed")
+	}
+	if code, _, e := runCLI(t, "search", "zebrafish", "--mode", "fts", "--db", filepath.Join(t.TempDir(), "missing.sqlite")); code != 1 || !strings.Contains(e, "no archive") {
+		t.Fatalf("no own archive and no usable peer: %d %q", code, e)
+	}
+	if _, err := os.Stat(filepath.Dir(db)); err == nil {
+		t.Fatal("the own archive directory was created")
+	}
+}

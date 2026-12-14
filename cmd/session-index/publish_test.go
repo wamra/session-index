@@ -83,17 +83,17 @@ func TestPublishInitPublishAndReadAsPeer(t *testing.T) {
 		t.Fatalf("status: %q", out)
 	}
 
-	// Another machine reads the replica: own archive empty (a read never creates it, so it exists first), the replica as its only peer.
+	// Another machine reads the replica: no own archive (a read never creates one), the replica as its only peer.
 	replica := filepath.Join(pub, "archive.db")
 	t.Setenv("SESSION_INDEX_DB", filepath.Join(t.TempDir(), "other", "archive.db"))
 	t.Setenv("SESSION_INDEX_ROOT", t.TempDir())
 	t.Setenv("SESSION_INDEX_PEERS", replica)
-	if code, _, e := runCLI(t, "sweep"); code != 0 {
-		t.Fatalf("sweep: %d %s", code, e)
-	}
 	code, out, e := runCLI(t, "search", "zebrafish", "--mode", "fts", "--json")
 	if code != 0 || !strings.Contains(out, tsid) {
 		t.Fatalf("search the replica: %d %q %q", code, out, e)
+	}
+	if _, err := os.Stat(filepath.Dir(os.Getenv("SESSION_INDEX_DB"))); err == nil {
+		t.Fatal("searching only a peer created the own archive directory")
 	}
 
 	// A replica that does not match its manifest (still syncing) is skipped and said so.
@@ -101,7 +101,7 @@ func TestPublishInitPublishAndReadAsPeer(t *testing.T) {
 	f.Write([]byte("x"))
 	f.Close()
 	code, out, e = runCLI(t, "search", "zebrafish", "--mode", "fts", "--json")
-	if code != 0 || strings.Contains(out, tsid) || !strings.Contains(e, "still syncing") {
+	if code != 1 || strings.Contains(out, tsid) || !strings.Contains(e, "still syncing") || !strings.Contains(e, "no archive") {
 		t.Fatalf("a mismatched replica must be skipped: %d %q %q", code, out, e)
 	}
 }

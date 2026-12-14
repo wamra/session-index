@@ -10,6 +10,9 @@ import (
 // Upgrade says what a writing open would change in an archive that a
 // read-only open cannot.
 type Upgrade struct {
+	// Empty: the file holds no table at all (an archive being created by its
+	// first writer, or an empty file): there is no archive to read yet.
+	Empty bool
 	// Missing lists schema objects (tables, columns) that the current version
 	// needs and the archive lacks. Queries over them fail or return nothing,
 	// so a reader refuses the archive.
@@ -45,6 +48,10 @@ func PendingUpgrade(ctx context.Context, db *sql.DB) (Upgrade, error) {
 	})
 	if err != nil {
 		return u, err
+	}
+	if len(have) == 0 {
+		u.Empty = true
+		return u, nil
 	}
 	for _, m := range createTableRe.FindAllStringSubmatch(schemaSQL, -1) {
 		if m[1] == "fts_pending" {

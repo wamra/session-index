@@ -59,6 +59,9 @@ type Opts struct {
 	// Peers are other archive databases opened read-only and searched in
 	// addition to st. Peers that fail to open are skipped with a Warn.
 	Peers []paths.Peer
+	// OwnFingerprint is the embedder fingerprint peers are compared with when
+	// st is nil (no own archive yet): the query embedder'"'"'s.
+	OwnFingerprint string
 	// OwnName labels hits of st whose sessions carry no profile.
 	OwnName string
 	// Warn receives non-fatal problems (skipped peers, fingerprint mismatch).
@@ -133,12 +136,16 @@ func (s *source) profileExpr() string {
 
 // openSources returns the own archive followed by every peer that opens.
 func openSources(ctx context.Context, st *store.Store, o Opts) ([]*source, func()) {
-	ownHas, _ := store.HasColumn(st.DB(), "sessions", "profile")
-	srcs := []*source{{name: o.OwnName, db: st.DB(), own: true, hasProfile: ownHas}}
-	var ownFP string
-	st.DB().QueryRowContext(ctx, `SELECT value FROM meta WHERE key='embedder_fingerprint'`).Scan(&ownFP)
-	ownReal := realPath(st.Path())
-	seen := map[string]bool{ownReal: true}
+	var srcs []*source
+	ownFP := o.OwnFingerprint // no own archive (st == nil): the query embedder's
+	seen := map[string]bool{}
+	if st != nil {
+		ownHas, _ := store.HasColumn(st.DB(), "sessions", "profile")
+		srcs = append(srcs, &source{name: o.OwnName, db: st.DB(), own: true, hasProfile: ownHas})
+		ownFP = ""
+		st.DB().QueryRowContext(ctx, `SELECT value FROM meta WHERE key='embedder_fingerprint'`).Scan(&ownFP)
+		seen[realPath(st.Path())] = true
+	}
 	var opened []*store.Store
 	for _, p := range o.Peers {
 		real := realPath(p.Path)
@@ -270,7 +277,7 @@ func vectorAll(ctx context.Context, srcs []*source, o Opts, qv *queryVec, n int,
 	return merge(legs, limit), nil
 }
 
-// Run searches q over st and every readable peer in o.Peers and returns hits
+// Run searches q over st (nil: peers only) and every readable peer in o.Peers and returns hits
 // grouped (deduplicated) by session plus the route used (vector, fts, hybrid,
 // fts-fallback).
 func Run(ctx context.Context, st *store.Store, emb provider.Embedder, q string, o Opts) ([]Hit, string, error) {
@@ -285,6 +292,9 @@ func Run(ctx context.Context, st *store.Store, emb provider.Embedder, q string, 
 	f := filter{Since: o.Since, Project: o.Project, Role: o.Role, Kind: o.Kind}
 	srcs, closeAll := openSources(ctx, st, o)
 	defer closeAll()
+	if len(srcs) == 0 {
+		return nil, "", errors.New("no archive: there is no own archive and no peer archive could be opened")
+	}
 
 	qv := &queryVec{emb: emb, q: q}
 	if o.Mode == "" || o.Mode == "auto" {

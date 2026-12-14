@@ -178,9 +178,13 @@ func openReadOnly(cmd string, notes io.Writer) (*store.Store, error) {
 		st.Close()
 		return nil, err
 	}
+	if u.Empty {
+		st.Close()
+		return nil, errNoArchive{p}
+	}
 	if len(u.Missing) > 0 {
 		st.Close()
-		return nil, fmt.Errorf("the archive %s was written by an older version and lacks %s; %s only reads it, so run a writing command once to upgrade it (session-index sweep)", p, strings.Join(u.Missing, ", "), cmd)
+		return nil, fmt.Errorf("the archive %s lacks %s (an older version wrote it, or its creation was interrupted); %s only reads it, so run a writing command once to upgrade it (session-index sweep)", p, strings.Join(u.Missing, ", "), cmd)
 	}
 	if notes != nil {
 		for _, n := range u.Notes {
