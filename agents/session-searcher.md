@@ -23,7 +23,7 @@ You answer questions about past Claude Code sessions with the `session-index` CL
 
    - Exact tokens, identifiers, numbers, versions, error text, file names: always use `--mode fts` and quote the token exactly as written (for example `"usage_backfill_upto"`, `"281753"`). The vector route blurs numbers and identifiers into neighbours.
    - Concepts and paraphrases: leave the mode on `auto`; try `--mode hybrid` when `auto` misses.
-   - Narrow before widening: `--since 30d` (also `24h`, `YYYY-MM-DD`), `--project SUBSTR`, `--profile NAME`, `--role user|assistant`, `--kind main|subagent|workflow|plan`.
+   - Narrow before widening: `--since 30d` (also `24h`, `YYYY-MM-DD`), `--project SUBSTR`, `--profile NAME`, `--role user|assistant|recap` (recap: Claude Code's own short accounts of where a session stood), `--kind main|subagent|workflow|plan`.
    - These are all the filters; there is no `--until`.
    - Check `route` in the output. `fts-fallback` means the vector route was unavailable; rephrase with exact words.
 3. Judge hits from `title`, `chunk`, `ts` and `project`. Open a session only when the snippet does not settle the question, at the hit:

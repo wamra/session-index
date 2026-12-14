@@ -315,7 +315,7 @@ func MigrateWith(db *sql.DB, o Opts) error {
 			}
 		}
 	}
-	return nil
+	return applyMigrations(db, migrations)
 }
 
 // addColumn adds col to table unless it is there. Another process opening

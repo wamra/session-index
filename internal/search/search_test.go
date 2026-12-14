@@ -414,3 +414,50 @@ func TestPerSessionAndOldest(t *testing.T) {
 		t.Fatalf("oldest: want chunks 2,3 got %+v err=%v", hits, err)
 	}
 }
+
+func TestHitsAreTaggedAndAnArchiveWithoutFlagsStillSearches(t *testing.T) {
+	st := newStore(t)
+	for i, s := range []string{"s1", "s2", "s3", "s4"} {
+		seedSession(t, st, s, "p", "t", "")
+		role := "user"
+		if s == "s4" {
+			role = "recap"
+		}
+		seedChunk(t, st, int64(i+1), s, "p", "main", role, t0, "quarterly rebalance keyword", nil)
+	}
+	db := st.DB()
+	for rec, f := range map[int64][2]int{1001: {1, 0}, 1002: {0, 1}, 1003: {0, 0}} {
+		if _, err := db.Exec(`INSERT INTO messages(record_id, role, is_compact_summary, is_meta) VALUES(?, 'user', ?, ?)`, rec, f[0], f[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tags := func() map[string]string {
+		hits, _, err := Run(context.Background(), st, nil, "rebalance keyword", Opts{Mode: "fts", K: 10})
+		if err != nil || len(hits) != 4 {
+			t.Fatalf("hits=%v err=%v", hits, err)
+		}
+		m := map[string]string{}
+		for _, h := range hits {
+			m[h.SessionID] = h.Tag
+		}
+		return m
+	}
+	if m := tags(); m["s1"] != TagCompactSummary || m["s2"] != TagMeta || m["s3"] != "" || m["s4"] != "" {
+		t.Fatalf("tags %v", m)
+	}
+	hits, _, err := Run(context.Background(), st, nil, "rebalance keyword", Opts{Mode: "fts", K: 10, Role: "recap"})
+	if err != nil || len(hits) != 1 || hits[0].SessionID != "s4" || hits[0].Role != "recap" {
+		t.Fatalf("recap filter: %v %v", hits, err)
+	}
+	// An archive no writer has upgraded (a published copy from an older version).
+	for _, q := range []string{`ALTER TABLE messages DROP COLUMN is_compact_summary`, `ALTER TABLE messages DROP COLUMN is_meta`} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for s, tag := range tags() {
+		if tag != "" {
+			t.Fatalf("%s tagged %q without the columns", s, tag)
+		}
+	}
+}

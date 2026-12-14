@@ -331,12 +331,25 @@ func cmdSweep(args []string, out, errw io.Writer) int {
 	}
 	fmt.Fprintf(out, "swept %d files: %d new lines, %d new chunks, %d skipped, %d failed; %d assets (%d archived, %d too large, %d ignored, %d failed)\n",
 		total.Files, total.NewLines, total.NewChunks, total.Skipped, total.Failed, total.Assets, total.AssetsArchived, total.AssetsSkipped, total.AssetsIgnored, total.AssetsFailed)
+	enrich(ctx, st, out, errw)
 	if *emb {
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 		return drainReport(dctx, st, 128, false, out, errw)
 	}
 	return 0
+}
+
+// enrich runs the enrichment pass (ingest.Enrich) and says what it did. It is
+// never fatal: what it could not do waits for the next run.
+func enrich(ctx context.Context, st *store.Store, out, errw io.Writer) {
+	n, err := ingest.Enrich(ctx, st)
+	if n > 0 {
+		fmt.Fprintf(out, "enriched %d earlier records (message flags, recaps)\n", n)
+	}
+	if err != nil {
+		fmt.Fprintf(errw, "enrich: %v\n", err)
+	}
 }
 
 func cmdBackfill(args []string, out, errw io.Writer) int {

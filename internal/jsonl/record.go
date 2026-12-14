@@ -11,7 +11,14 @@ type Record struct {
 	Type, Subtype, UUID, ParentUUID, SessionID, Timestamp string
 	IsSidechain                                           bool
 	AITitle, CustomTitle                                  string
-	Msg                                                   *Message
+	// IsCompactSummary marks the user line that carries a compaction summary;
+	// IsMeta a user line the client wrote, not the person (a skill body, a
+	// hook's feedback).
+	IsCompactSummary, IsMeta bool
+	// Recap is the text of a system "away_summary" line: the client's short
+	// account of where the session stands. Empty for every other line.
+	Recap string
+	Msg   *Message
 }
 
 // Message holds the prose and tool data of a user/assistant line.
@@ -51,6 +58,26 @@ type rawRecord struct {
 	CustomTitle string          `json:"customTitle"`
 	CostUSD     float64         `json:"costUSD"`
 	Message     json.RawMessage `json:"message"`
+	IsCompact   bool            `json:"isCompactSummary"`
+	IsMeta      bool            `json:"isMeta"`
+	Content     json.RawMessage `json:"content"`
+}
+
+// RecapSubtype is the subtype of the system line that carries a recap.
+const RecapSubtype = "away_summary"
+
+// recapHint is the client's own footer on a recap; it is not part of the account.
+const recapHint = "(disable recaps in /config)"
+
+func recapText(raw rawRecord) string {
+	if raw.Type != "system" || raw.Subtype != RecapSubtype || len(raw.Content) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw.Content, &s) != nil {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), recapHint))
 }
 
 type rawMessage struct {
@@ -89,6 +116,7 @@ func Parse(line []byte) (Record, error) {
 		Type: raw.Type, Subtype: raw.Subtype, UUID: raw.UUID, ParentUUID: raw.ParentUUID,
 		SessionID: raw.SessionID, Timestamp: raw.Timestamp, IsSidechain: raw.IsSidechain,
 		AITitle: raw.AITitle, CustomTitle: raw.CustomTitle,
+		IsCompactSummary: raw.IsCompact, IsMeta: raw.IsMeta, Recap: recapText(raw),
 	}
 	if len(raw.Message) == 0 {
 		return rec, nil

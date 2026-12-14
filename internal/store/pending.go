@@ -57,6 +57,9 @@ func PendingUpgrade(ctx context.Context, db *sql.DB) (Upgrade, error) {
 		if m[1] == "fts_pending" {
 			continue // only writers use it; the rebuild note below covers its absence
 		}
+		if m[1] == "migrations" {
+			continue // readers work without what the migrations add; noted below
+		}
 		if !have[m[1]] {
 			u.Missing = append(u.Missing, "table "+m[1])
 		}
@@ -73,6 +76,9 @@ func PendingUpgrade(ctx context.Context, db *sql.DB) (Upgrade, error) {
 			u.Missing = append(u.Missing, fmt.Sprintf("column %s.%s", tc[0], tc[1]))
 		}
 	}
+	if n := pendingMigrations(ctx, db, have["migrations"]); n > 0 && len(u.Missing) == 0 {
+		u.Notes = append(u.Notes, fmt.Sprintf("%d archive upgrade(s) of this version are not applied yet (a writing command applies them); results lack what they add until then", n))
+	}
 	if l, err := ChunkVecLayout(ctx, db); err == nil && l == VecLegacy {
 		u.Notes = append(u.Notes, "chunk_vec is still the earlier vec0 table (read through its shadow tables; a writing command converts it)")
 	}
@@ -82,4 +88,16 @@ func PendingUpgrade(ctx context.Context, db *sql.DB) (Upgrade, error) {
 		}
 	}
 	return u, nil
+}
+
+// pendingMigrations counts the migrations of this binary the archive has not had.
+func pendingMigrations(ctx context.Context, db *sql.DB, hasTable bool) int {
+	if !hasTable {
+		return len(migrations) - 1 // the baseline is not a change
+	}
+	var have int
+	if db.QueryRowContext(ctx, `SELECT count(*) FROM migrations WHERE id <= ?`, migrations[len(migrations)-1].id).Scan(&have) != nil {
+		return 0
+	}
+	return len(migrations) - have
 }

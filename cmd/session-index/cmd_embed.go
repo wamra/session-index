@@ -28,6 +28,8 @@ func cmdEmbed(args []string, out, errw io.Writer) int {
 	defer closeWriter(st, errw)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Before the drain, so the recap chunks it adds are embedded in this run.
+	enrich(ctx, st, out, errw)
 	b := *batch
 	if *max > 0 {
 		if b <= 0 || b > *max {

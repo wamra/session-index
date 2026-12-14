@@ -21,6 +21,7 @@ type Hit = {
   ts?: string
   role?: string
   kind?: string
+  tag?: string
 }
 
 type SearchInput = {
@@ -29,7 +30,7 @@ type SearchInput = {
   since?: string
   profile?: string
   project?: string
-  role?: 'user' | 'assistant'
+  role?: 'user' | 'assistant' | 'recap'
   kind?: 'main' | 'subagent' | 'workflow' | 'plan'
   k?: number
 }
@@ -66,7 +67,7 @@ function formatHits(stdout: string): string {
   const lines = hits.map((h, n) =>
     [
       `${n + 1}. ${h.session_id.includes(':') ? h.session_id : h.session_id.slice(0, 12)}  ${(h.ts ?? '').slice(0, 10)}  ${h.profile ?? ''}  ${one(h.project, 40)}`,
-      `   title: ${one(h.title, 80) || '(untitled)'}  role: ${h.role ?? '?'}  score: ${(h.score ?? 0).toFixed(3)}`,
+      `   title: ${one(h.title, 80) || '(untitled)'}  role: ${h.role ?? '?'}${h.tag ? ` (${h.tag === 'compact_summary' ? 'compaction summary' : 'injected by the client, not typed by the user'})` : ''}  score: ${(h.score ?? 0).toFixed(3)}`,
       `   ${one(h.chunk, 300)}`,
     ].join('\n'),
   )
@@ -424,7 +425,7 @@ export const register: Register = (on, options) => {
           since: { type: 'string', description: "Limit by age: '7d', '24h' or 'YYYY-MM-DD'." },
           profile: { type: 'string', description: "Only this machine/profile, for example 'laptop'." },
           project: { type: 'string', description: 'Only projects whose name contains this text.' },
-          role: { type: 'string', enum: ['user', 'assistant'] },
+          role: { type: 'string', enum: ['user', 'assistant', 'recap'] },
           kind: { type: 'string', enum: ['main', 'subagent', 'workflow', 'plan'] },
           k: { type: 'number', description: 'Sessions to return, 1 to 25 (default 8).' },
         },

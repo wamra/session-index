@@ -5,6 +5,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"github.com/wamra/session-index/internal/store"
 	"io"
 	"os"
 	"runtime/debug"
@@ -100,7 +101,10 @@ func run(args []string, out, errw io.Writer) int {
 	return c.run(args[1:], out, errw)
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() {
+	store.AppVersion = versionString()
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
 
 // newFlags returns a FlagSet that reports errors to errw without exiting.
 func newFlags(name string, errw io.Writer) *flag.FlagSet {

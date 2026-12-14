@@ -48,7 +48,11 @@ CREATE TABLE IF NOT EXISTS messages (
   tool_names TEXT,
   cost_usd REAL,
   input_tokens INTEGER,
-  output_tokens INTEGER
+  output_tokens INTEGER,
+  -- 1 or 0 once known; NULL on a row written before the columns existed or by
+  -- an older binary, until the enrichment pass reads the archived line.
+  is_compact_summary INTEGER,
+  is_meta INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS chunks (
@@ -171,6 +175,15 @@ CREATE TABLE IF NOT EXISTS summaries (
 );
 
 INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '1');
+
+-- One row per migration this archive has had (see migrations.go).
+CREATE TABLE IF NOT EXISTS migrations (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  breaking INTEGER NOT NULL DEFAULT 0,
+  applied_at TEXT NOT NULL,
+  app TEXT
+);
 
 -- One row per part of one API response (see internal/usage). Derived from
 -- records.raw; "session-index usage backfill" rebuilds it.

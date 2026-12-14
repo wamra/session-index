@@ -439,7 +439,7 @@ func prepare(ctx context.Context, c *sql.Conn) (*stmts, error) {
 		q   string
 	}{
 		{&s.rec, `INSERT INTO records(file_id,line_no,byte_off,byte_len,uuid,type,subtype,session_id,parent_uuid,ts,raw) VALUES(?,?,?,?,?,?,?,?,?,?,?)`},
-		{&s.msg, `INSERT INTO messages(record_id,role,model,text,text_len,has_thinking,tool_names,cost_usd,input_tokens,output_tokens) VALUES(?,?,?,?,?,?,?,?,?,?)`},
+		{&s.msg, `INSERT INTO messages(record_id,role,model,text,text_len,has_thinking,tool_names,cost_usd,input_tokens,output_tokens,is_compact_summary,is_meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`},
 		{&s.chunk, `INSERT INTO chunks(record_id,session_id,kind,role,ts,seq,text) VALUES(?,?,?,?,?,?,?)`},
 		{&s.cfts, `INSERT INTO chunk_fts(rowid,text) VALUES(?,?)`},
 		{&s.tfts, `INSERT INTO tool_fts(text,record_id) VALUES(?,?)`},
@@ -528,12 +528,15 @@ func (s *stmts) insertLine(ctx context.Context, info paths.Info, fileID, lineNo,
 	if rec.CustomTitle != "" {
 		sess.customTitle = rec.CustomTitle
 	}
-	if rec.Msg == nil {
+	if rec.Msg == nil && rec.Recap == "" {
 		return 0, nil
 	}
 	recID, err := r.LastInsertId()
 	if err != nil {
 		return 0, err
+	}
+	if rec.Msg == nil {
+		return s.recap(ctx, info, recID, rec)
 	}
 	if typ == "assistant" {
 		for _, u := range usage.Extract(line) {
@@ -543,6 +546,30 @@ func (s *stmts) insertLine(ctx context.Context, info paths.Info, fileID, lineNo,
 		}
 	}
 	return s.derive(ctx, info, recID, rec, hasUsage)
+}
+
+// RecapRole is the role of the chunks made from a recap line (jsonl.Record.Recap).
+const RecapRole = "recap"
+
+// recap writes the searchable chunks of one recap line. Shared by insertLine,
+// Rederive and Enrich.
+func (s *stmts) recap(ctx context.Context, info paths.Info, recID int64, rec jsonl.Record) (int, error) {
+	n := 0
+	for i, c := range chunkTexts([]string{rec.Recap}) {
+		cr, err := s.chunk.ExecContext(ctx, recID, info.SessionID, info.Kind, RecapRole, nullStr(rec.Timestamp), i, c)
+		if err != nil {
+			return n, err
+		}
+		cid, err := cr.LastInsertId()
+		if err != nil {
+			return n, err
+		}
+		if _, err := s.cfts.ExecContext(ctx, cid, c); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // derive writes the derived rows (tool_fts, messages, chunks, chunk_fts) for
@@ -583,7 +610,7 @@ func (s *stmts) derive(ctx context.Context, info paths.Info, recID int64, rec js
 		role = rec.Type
 	}
 	if _, err := s.msg.ExecContext(ctx, recID, role, nullStr(m.Model), text, utf8.RuneCountInString(text),
-		boolInt(m.HasThinking), strings.Join(names, ","), cost, in, out); err != nil {
+		boolInt(m.HasThinking), strings.Join(names, ","), cost, in, out, boolInt(rec.IsCompactSummary), boolInt(rec.IsMeta)); err != nil {
 		return 0, err
 	}
 	n := 0

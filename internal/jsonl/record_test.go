@@ -164,3 +164,28 @@ func TestParseSkipsMalformedBlock(t *testing.T) {
 		t.Fatalf("tool uses: %+v", r.Msg.ToolUses)
 	}
 }
+
+func TestParseFlagsAndRecap(t *testing.T) {
+	r, err := Parse([]byte(`{"type":"user","isCompactSummary":true,"isMeta":true,"message":{"role":"user","content":"summary"}}`))
+	if err != nil || !r.IsCompactSummary || !r.IsMeta || r.Recap != "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	r, _ = Parse([]byte(`{"type":"user","message":{"role":"user","content":"typed"}}`))
+	if r.IsCompactSummary || r.IsMeta {
+		t.Fatalf("%+v", r)
+	}
+	r, _ = Parse([]byte(`{"type":"system","subtype":"away_summary","content":" Fixing the parser; two tests left. (disable recaps in /config)\n"}`))
+	if r.Recap != "Fixing the parser; two tests left." || r.Msg != nil {
+		t.Fatalf("%+v", r)
+	}
+	for _, line := range []string{
+		`{"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}`,
+		`{"type":"system","subtype":"away_summary","content":{"a":1}}`,
+		`{"type":"system","subtype":"away_summary"}`,
+		`{"type":"user","subtype":"away_summary","content":"x"}`,
+	} {
+		if r, _ := Parse([]byte(line)); r.Recap != "" {
+			t.Fatalf("%s: recap %q", line, r.Recap)
+		}
+	}
+}

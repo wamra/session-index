@@ -84,7 +84,18 @@ type Hit struct {
 	TS                        string
 	Role, Kind                string
 	UUID                      string // uuid of the record the hit text comes from
+	// Tag marks hit text the person did not write: TagCompactSummary for a
+	// compaction summary, TagMeta for a line the client injected (a skill
+	// body, hook feedback). Empty otherwise, and for an archive without the
+	// message flags.
+	Tag string
 }
+
+// Hit tags.
+const (
+	TagCompactSummary = "compact_summary"
+	TagMeta           = "meta"
+)
 
 // filter holds the optional metadata predicates.
 type filter struct {
@@ -123,7 +134,17 @@ type source struct {
 	db         *sql.DB
 	own        bool
 	hasProfile bool
+	hasFlags   bool   // messages has the flag columns (see store.HasMessageFlags)
 	vecSkip    string // non-empty: reason the vector leg is skipped
+}
+
+// tagExpr is the SQL expression for Hit.Tag of the record whose id is the
+// expression rec.
+func (s *source) tagExpr(rec string) string {
+	if !s.hasFlags {
+		return `''`
+	}
+	return `COALESCE((SELECT CASE WHEN mf.is_compact_summary = 1 THEN '` + TagCompactSummary + `' WHEN mf.is_meta = 1 THEN '` + TagMeta + `' ELSE '' END FROM messages mf WHERE mf.record_id = ` + rec + `), '')`
 }
 
 // profileExpr is the SQL expression for the session's profile (alias s).
@@ -141,7 +162,7 @@ func openSources(ctx context.Context, st *store.Store, o Opts) ([]*source, func(
 	seen := map[string]bool{}
 	if st != nil {
 		ownHas, _ := store.HasColumn(st.DB(), "sessions", "profile")
-		srcs = append(srcs, &source{name: o.OwnName, db: st.DB(), own: true, hasProfile: ownHas})
+		srcs = append(srcs, &source{name: o.OwnName, db: st.DB(), own: true, hasProfile: ownHas, hasFlags: store.HasMessageFlags(st.DB())})
 		ownFP = ""
 		st.DB().QueryRowContext(ctx, `SELECT value FROM meta WHERE key='embedder_fingerprint'`).Scan(&ownFP)
 		seen[realPath(st.Path())] = true
@@ -167,7 +188,7 @@ func openSources(ctx context.Context, st *store.Store, o Opts) ([]*source, func(
 		}
 		opened = append(opened, ps)
 		has, _ := store.HasColumn(ps.DB(), "sessions", "profile")
-		src := &source{name: p.Name, db: ps.DB(), hasProfile: has}
+		src := &source{name: p.Name, db: ps.DB(), hasProfile: has, hasFlags: store.HasMessageFlags(ps.DB())}
 		var fp string
 		ps.DB().QueryRowContext(ctx, `SELECT value FROM meta WHERE key='embedder_fingerprint'`).Scan(&fp)
 		if fp != ownFP {
@@ -798,7 +819,7 @@ func details(ctx context.Context, src *source, ranked []cand) (map[int64]Hit, er
 			args = append(args, c.id)
 		}
 		rows, err := db.QueryContext(ctx, `SELECT c.id, c.session_id, COALESCE(s.project,''), `+src.profileExpr()+`, COALESCE(NULLIF(s.custom_title,''), s.title, ''),
-			c.text, COALESCE(c.ts,''), COALESCE(c.role,''), COALESCE(c.kind,''), COALESCE(r.uuid,'')
+			c.text, COALESCE(c.ts,''), COALESCE(c.role,''), COALESCE(c.kind,''), COALESCE(r.uuid,''), `+src.tagExpr("c.record_id")+`
 			FROM chunks c LEFT JOIN sessions s ON s.session_id = c.session_id LEFT JOIN records r ON r.id = c.record_id WHERE c.id IN (`+ph+`)`, args...)
 		if err != nil {
 			return nil, err
@@ -806,7 +827,7 @@ func details(ctx context.Context, src *source, ranked []cand) (map[int64]Hit, er
 		for rows.Next() {
 			var h Hit
 			var sid sql.NullString
-			if err := rows.Scan(&h.ChunkID, &sid, &h.Project, &h.Profile, &h.Title, &h.Chunk, &h.TS, &h.Role, &h.Kind, &h.UUID); err != nil {
+			if err := rows.Scan(&h.ChunkID, &sid, &h.Project, &h.Profile, &h.Title, &h.Chunk, &h.TS, &h.Role, &h.Kind, &h.UUID, &h.Tag); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -835,7 +856,7 @@ func recordHits(ctx context.Context, src *source, recIDs []int64, byID map[int64
 			args[j] = r
 		}
 		rows, err := db.QueryContext(ctx, `SELECT r.id, COALESCE(r.session_id,''), COALESCE(s.project,''), `+src.profileExpr()+`, COALESCE(NULLIF(s.custom_title,''), s.title, ''),
-			COALESCE(r.ts,''), COALESCE(m.role, r.type, ''), COALESCE(f.kind,''), COALESCE(r.uuid,'')
+			COALESCE(r.ts,''), COALESCE(m.role, r.type, ''), COALESCE(f.kind,''), COALESCE(r.uuid,''), `+src.tagExpr("r.id")+`
 			FROM records r LEFT JOIN sessions s ON s.session_id = r.session_id
 			LEFT JOIN messages m ON m.record_id = r.id LEFT JOIN files f ON f.id = r.file_id
 			WHERE r.id IN (`+ph+`)`, args...)
@@ -845,7 +866,7 @@ func recordHits(ctx context.Context, src *source, recIDs []int64, byID map[int64
 		for rows.Next() {
 			var h Hit
 			var rid int64
-			if err := rows.Scan(&rid, &h.SessionID, &h.Project, &h.Profile, &h.Title, &h.TS, &h.Role, &h.Kind, &h.UUID); err != nil {
+			if err := rows.Scan(&rid, &h.SessionID, &h.Project, &h.Profile, &h.Title, &h.TS, &h.Role, &h.Kind, &h.UUID, &h.Tag); err != nil {
 				rows.Close()
 				return err
 			}

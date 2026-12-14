@@ -35,6 +35,26 @@ test('the search tool runs the binary with --json and formats hits', async ($, o
   expect(String((out as { result?: unknown }).result)).toContain('11111111-222')
 })
 
+test('the search tool passes the recap role and marks text the user did not type', async ($, on) => {
+  let seen: readonly string[] = []
+  const hits = JSON.parse(HITS) as { hits: Record<string, unknown>[] }
+  hits.hits.push({ ...hits.hits[0], session_id: '22222222-2222-3333-4444-555555555555', tag: 'compact_summary' }, { ...hits.hits[0], session_id: '33333333-2222-3333-4444-555555555555', tag: 'meta' })
+  on('process.run', (_, e) => {
+    seen = e.argv
+    return { value: { exitCode: 0, stdout: JSON.stringify(hits), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('tool.register', () => ({ value: {} }) as never)
+  on('command.register', () => ({ value: { command: 'sessions' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const out = String(((await $.tool.call({ tool: 'mcp__session-index__search', query: 'firewall', role: 'recap' })) as { result?: unknown }).result)
+  expect(seen.slice(4)).toEqual(['search', '--json', '--role', 'recap', '--k', '8', '--', 'firewall'])
+  expect(out).toContain('role: user  score')
+  expect(out).toContain('role: user (compaction summary)  score')
+  expect(out).toContain('role: user (injected by the client, not typed by the user)  score')
+})
+
 test('an empty query is refused and a failing binary is an error result', async ($, on) => {
   on('process.run', () => ({ value: { exitCode: 2, stdout: '', stderr: 'boom', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('tool.register', () => ({ value: {} }))

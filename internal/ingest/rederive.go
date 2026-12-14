@@ -195,6 +195,11 @@ func rederiveFile(ctx context.Context, conn *sql.Conn, stm *stmts, info paths.In
 			sess.customTitle = pr.CustomTitle
 		}
 		if pr.Msg == nil {
+			if pr.Recap != "" {
+				if _, err := stm.recap(ctx, info, r.id, pr); err != nil {
+					return i, err
+				}
+			}
 			continue
 		}
 		if _, err := stm.derive(ctx, info, r.id, pr, hasUsage); err != nil {

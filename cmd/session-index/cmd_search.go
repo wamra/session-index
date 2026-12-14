@@ -31,6 +31,26 @@ type jsonHit struct {
 	Role      string  `json:"role"`
 	Kind      string  `json:"kind"`
 	UUID      string  `json:"record_uuid,omitempty"`
+	Tag       string  `json:"tag,omitempty"`
+}
+
+// roleMarker prefixes a recap hit.
+func roleMarker(role string) string {
+	if role == ingest.RecapRole {
+		return "[recap] "
+	}
+	return ""
+}
+
+// tagMarker prefixes hit text the person did not write (search.Hit.Tag).
+func tagMarker(tag string) string {
+	switch tag {
+	case search.TagCompactSummary:
+		return "[compaction summary] "
+	case search.TagMeta:
+		return "[injected] "
+	}
+	return ""
 }
 
 // kindMarker prefixes hits that are not plain transcript text.
@@ -101,7 +121,7 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	k := fs.Int("k", 10, "max sessions")
 	since := fs.String("since", "", "7d, 24h or YYYY-MM-DD")
 	project := fs.String("project", "", "project substring")
-	role := fs.String("role", "", "user|assistant")
+	role := fs.String("role", "", "user|assistant|recap (recap: the client's own short accounts of where a session stood)")
 	kind := fs.String("kind", "", "main|subagent|workflow|plan")
 	asJSON := fs.Bool("json", false, "print JSON")
 	profile := fs.String("profile", "", "only sessions of this profile")
@@ -181,7 +201,7 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	if *asJSON {
 		jh := make([]jsonHit, 0, len(hits))
 		for _, h := range hits {
-			jh = append(jh, jsonHit{h.SessionID, h.Profile, h.Project, h.Title, h.Score, h.Chunk, h.ChunkID, h.TS, h.Role, h.Kind, h.UUID})
+			jh = append(jh, jsonHit{h.SessionID, h.Profile, h.Project, h.Title, h.Score, h.Chunk, h.ChunkID, h.TS, h.Role, h.Kind, h.UUID, h.Tag})
 		}
 		b, err := json.MarshalIndent(map[string]any{"hits": jh, "route": route}, "", "  ")
 		if err != nil {
@@ -200,7 +220,7 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 		if len(sid) > 8 && !strings.Contains(sid, ":") { // synthetic ids (plans:..., memory:...) stay whole
 			sid = sid[:8]
 		}
-		fmt.Fprintf(out, "[%.3f] %s %s %s %s — %s — %s%s\n", h.Score, date, h.Profile, sid, h.Project, h.Title, kindMarker(h.Kind), snippet(h.Chunk, 160))
+		fmt.Fprintf(out, "[%.3f] %s %s %s %s — %s — %s%s\n", h.Score, date, h.Profile, sid, h.Project, h.Title, kindMarker(h.Kind)+tagMarker(h.Tag)+roleMarker(h.Role), snippet(h.Chunk, 160))
 	}
 	fmt.Fprintf(out, "route: %s\n", route)
 	return 0
