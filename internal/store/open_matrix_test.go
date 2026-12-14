@@ -69,8 +69,8 @@ func openOracle(c matrixtest.Combo) openWant {
 	return openWant{state: FileOpaque, rows: seedRecords, tables: true, current: true, writable: !readOnly}
 }
 
-// Full: the conditions interact (the marker, the missing file and the key are
-// checked in an order that the outcome depends on), so every combination runs.
+// Full over what remains: the conditions interact (the marker, the missing
+// file and the key are checked in an order that the outcome depends on).
 var openMatrix = matrixtest.Matrix{
 	Name:     "open an archive",
 	Strategy: matrixtest.Full,
@@ -83,6 +83,8 @@ var openMatrix = matrixtest.Matrix{
 	Exclude: []matrixtest.Exclusion{
 		{Reason: "a cached key can only be the wrong one for an archive that was encrypted with another; without an encrypted archive it is the unlocked case",
 			Match: func(c matrixtest.Combo) bool { return c.Is("key", keyWrong) && !c.Is("file", atEncrypted) }},
+		{Reason: "a marker refuses the open before any key is looked at, so with a marker one key state (no key file) stands for all",
+			Match: func(c matrixtest.Combo) bool { return c.Is("marker", "present") && !c.Is("key", keyNoFile) }},
 	},
 }
 

@@ -342,7 +342,6 @@ func TestDamagedBlobStopsThePass(t *testing.T) {
 	garbage := []byte("not a compressed frame")
 	t.Run("rederive: a memory file", func(t *testing.T) {
 		st := givenFullArchive(t, true)
-		before := archiveState(t, st)
 		var id int64
 		if err := st.DB().QueryRow(`SELECT id FROM assets WHERE kind='memory'`).Scan(&id); err != nil {
 			t.Fatal(err)
@@ -350,6 +349,7 @@ func TestDamagedBlobStopsThePass(t *testing.T) {
 		if _, err := st.DB().Exec(`UPDATE assets SET raw=? WHERE id=?`, garbage, id); err != nil {
 			t.Fatal(err)
 		}
+		before := archiveState(t, st) // the state holds the stored bytes, so it is taken with the damage in place
 		_, err := Rederive(ctx, st, "")
 		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("memory asset %d:", id)) {
 			t.Fatalf("error %v", err)

@@ -130,6 +130,34 @@ func thenChunks(t *testing.T, st *store.Store, embedded, parked, pending int) {
 	if want := [4]int{embedded, parked, pending, embedded}; got != want {
 		t.Fatalf("embedded, parked, pending, vectors = %v, want %v", got, want)
 	}
+	// Every vector carries the metadata of its own chunk: the filters of a
+	// vector search read them from there.
+	rows, err := st.DB().Query(`SELECT c.id, v.session_id, v.kind, v.role, v.project, v.ts, c.session_id, c.kind, COALESCE(c.role,''), COALESCE(s.project,''), COALESCE(c.ts,'')
+		FROM chunk_vec v JOIN chunks c ON c.id=v.rowid LEFT JOIN sessions s ON s.session_id=c.session_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, vts int64
+		var vs, vk, vr, vp, cs, ck, cr, cp, cts string
+		if err := rows.Scan(&id, &vs, &vk, &vr, &vp, &vts, &cs, &ck, &cr, &cp, &cts); err != nil {
+			t.Fatal(err)
+		}
+		var wantTS int64
+		if ts, err := time.Parse(time.RFC3339, cts); err == nil {
+			wantTS = ts.Unix()
+		}
+		if ck == cr {
+			t.Fatalf("fixture: chunk %d has kind and role both %q, so a swap would not show", id, ck)
+		}
+		if vs != cs || vk != ck || vr != cr || vp != cp || vts != wantTS {
+			t.Fatalf("vector of chunk %d: session %q kind %q role %q project %q ts %d; its chunk has %q %q %q %q %d", id, vs, vk, vr, vp, vts, cs, ck, cr, cp, wantTS)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // thenSentToday fails unless the daily counter says want chunks were sent.

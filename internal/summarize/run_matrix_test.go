@@ -48,9 +48,6 @@ func expectRun(c matrixtest.Combo) runExpect {
 // item never tried, one parked by an earlier run, and one parked and released
 // with RetryFailed.
 func TestRunMatrix(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes several seconds")
-	}
 	m := matrixtest.Matrix{
 		Name: "summarize run",
 		Dims: []matrixtest.Dim{
@@ -58,8 +55,22 @@ func TestRunMatrix(t *testing.T) {
 			{Name: "reply", Levels: []string{replySummary, replyEmpty, replyRefused, replyDown, replyTimeout}},
 			{Name: "earlier failure", Levels: []string{"none", "parked", "retried"}},
 		},
-		// Full: 45 runs, and what is stored depends on all three conditions.
+		// Full over what remains: what is stored depends on all three conditions.
 		Strategy: matrixtest.Full,
+		Exclude: []matrixtest.Exclusion{
+			{Reason: "a parked item is not asked again, so the reply cannot matter: one reply is tried",
+				Match: func(c matrixtest.Combo) bool {
+					return c.Is("earlier failure", "parked") && !c.Is("reply", replySummary)
+				}},
+			{Reason: "an item released with RetryFailed is an untried item again: one reply shows that it is asked, the rest repeat the untried rows",
+				Match: func(c matrixtest.Combo) bool {
+					return c.Is("earlier failure", "retried") && !c.Is("reply", replySummary)
+				}},
+			{Reason: "a provider that is down or times out stores nothing, so the kind of item has nowhere to show: one kind is tried",
+				Match: func(c matrixtest.Combo) bool {
+					return (c.Is("reply", replyDown) || c.Is("reply", replyTimeout)) && !c.Is("kind", KindTool)
+				}},
+		},
 	}
 	matrixtest.Run(t, m, func(t *testing.T, c matrixtest.Combo) {
 		kind := c.Get("kind")

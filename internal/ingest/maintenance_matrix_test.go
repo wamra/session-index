@@ -111,9 +111,30 @@ func archiveState(t *testing.T, st *store.Store) string {
 	section("tool_outputs", `SELECT idx, tool_use_id, saved_path IS NOT NULL, asset_id IS NOT NULL FROM tool_outputs`)
 	section("summaries", `SELECT text, record_id IS NOT NULL, asset_id IS NOT NULL, change_id IS NOT NULL FROM summaries`)
 	section("sessions", `SELECT session_id, kind, COALESCE(project,''), COALESCE(title,''), message_count, COALESCE(profile,'') FROM sessions`)
+	// The archived files themselves, by content (their paths differ from
+	// one temp folder to the next), and the archive's notes: watermarks and
+	// flags by value; the embedder fingerprint, which a pass may rewrite for
+	// the embedder it ran with, and the time of the index rebuild only as set.
+	section("assets", `SELECT COALESCE(kind,''), COALESCE(session_id,''), size, sha256, hex(raw), deleted_at IS NOT NULL, failed_at IS NOT NULL FROM assets`)
+	section("meta", `SELECT key, CASE WHEN key IN ('embedder_fingerprint','fts_nul_rebuilt') THEN 'set' ELSE value END FROM meta`)
 	// Superseded records are never deleted, so only the live ones count.
 	section("live records", `SELECT count(*) FROM records WHERE superseded=0`)
 	return b.String()
+}
+
+// withoutEnrichMark returns state without the watermark line of Enrich, and
+// that watermark ("" when there is none). An archive that was only ever
+// swept has no such note; Enrich leaves it at the highest record id.
+func withoutEnrichMark(state string) (rest, mark string) {
+	var keep []string
+	for _, l := range strings.Split(state, "\n") {
+		if strings.HasPrefix(l, "  "+enrichKey+"|") {
+			mark = strings.TrimPrefix(l, "  "+enrichKey+"|")
+			continue
+		}
+		keep = append(keep, strings.Replace(l, "meta (7)", "meta (6)", 1))
+	}
+	return strings.Join(keep, "\n"), mark
 }
 
 // maintenanceOp is one pass over an existing archive: the state it starts
@@ -294,15 +315,29 @@ func TestMaintenanceFaultMatrix(t *testing.T) {
 		case fault != "none":
 			lift = givenFailingWrite(t, st, strings.ToUpper(event), table)
 		}
+		// thenFinal: the archive is as a plain sweep leaves it, and only
+		// Enrich has left its watermark, at the last record.
+		thenFinal := func(after string) {
+			t.Helper()
+			got, mark := withoutEnrichMark(archiveState(t, st))
+			if got != final {
+				t.Fatalf("state after %s:\n%s\nwant:\n%s", after, got, final)
+			}
+			wantMark := ""
+			if c.Is("pass", "enrich") {
+				wantMark = rowsOf(t, st, `SELECT max(id) FROM records`)[0]
+			}
+			if mark != wantMark {
+				t.Fatalf("enrich watermark %q after %s, want %q", mark, after, wantMark)
+			}
+		}
 		err := op.run(ctx, st)
 		lift()
 		if !mustFail {
 			if err != nil {
 				t.Fatalf("the fault is not on anything the pass uses, yet it failed: %v", err)
 			}
-			if got := archiveState(t, st); got != final {
-				t.Fatalf("state after the pass:\n%s\nwant:\n%s", got, final)
-			}
+			thenFinal("the pass")
 			return
 		}
 		if err == nil {
@@ -330,9 +365,7 @@ func TestMaintenanceFaultMatrix(t *testing.T) {
 		if err := op.run(context.Background(), st); err != nil {
 			t.Fatalf("the run after the fault: %v", err)
 		}
-		if got := archiveState(t, st); got != final {
-			t.Fatalf("state after the run that followed the fault:\n%s\nwant:\n%s", got, final)
-		}
+		thenFinal("the run that followed the fault")
 	})
 }
 

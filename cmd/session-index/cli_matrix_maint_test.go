@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/wamra/session-index/internal/matrixtest"
@@ -103,8 +104,8 @@ func maintOracle(c matrixtest.Combo) maintOutcome {
 }
 
 func TestMaintenanceCommandMatrix(t *testing.T) {
-	// Full: what a command prints and leaves behind depends on the command and
-	// the archive state together, and a flag error must win in every state.
+	// Full over what remains: what a command prints and leaves behind depends
+	// on the command and the archive state together.
 	m := matrixtest.Matrix{
 		Name: "maintenance commands",
 		Dims: []matrixtest.Dim{
@@ -113,6 +114,10 @@ func TestMaintenanceCommandMatrix(t *testing.T) {
 			{Name: "flags", Levels: []string{"valid", "unknown"}},
 		},
 		Strategy: matrixtest.Full,
+		Exclude: []matrixtest.Exclusion{
+			{Reason: "a flag error is reported before the archive is opened, so it is tried in one archive state: absent, where an archive opened by mistake would show as a new file",
+				Match: func(c matrixtest.Combo) bool { return c.Is("flags", "unknown") && !c.Is("archive", archiveAbsent) }},
+		},
 	}
 	tmpl := givenEncryptedTemplate(t)
 	matrixtest.Run(t, m, func(t *testing.T, c matrixtest.Combo) {
@@ -154,6 +159,91 @@ func TestMaintenanceCommandMatrix(t *testing.T) {
 			thenNoArchive(t, db)
 		default:
 			thenArchiveCounts(t, db, *want.after)
+		}
+	})
+}
+
+// countRows returns one count read from the archive at db.
+func countRows(t *testing.T, db, q string) int {
+	t.Helper()
+	st, err := store.OpenReadOnly(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var n int
+	if err := st.DB().QueryRow(q).Scan(&n); err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	return n
+}
+
+// The repairing commands on an archive that was damaged on purpose: what
+// each reports and leaves behind follows from the damage. The archive holds
+// the seed session and the work session, whose one Edit is one file change
+// and whose one tool result is one tool output.
+//
+//	superseded-line  the seed session's assistant line is marked superseded
+//	                 while its message and its chunk are still there
+//	extras-lost      the file changes and tool outputs are gone
+//
+// repair "removes derived rows whose record is missing or superseded" and
+// recomputes the sessions it touched; it does not derive anything.
+// rebuild-extras "re-derives file_changes and tool_outputs from records.raw"
+// and reports each count before -> after; it does not remove orphans.
+// Full: 2 x 3.
+func TestRepairCommandsOnADamagedArchiveMatrix(t *testing.T) {
+	m := matrixtest.Matrix{
+		Name: "repairing commands on a damaged archive",
+		Dims: []matrixtest.Dim{
+			{Name: "command", Levels: []string{"repair", "rebuild-extras"}},
+			{Name: "damage", Levels: []string{"none", "superseded-line", "extras-lost"}},
+		},
+		Strategy: matrixtest.Full,
+	}
+	matrixtest.Run(t, m, func(t *testing.T, c matrixtest.Combo) {
+		root, db := givenArchive(t, archiveAbsent)
+		givenWorkSession(t, root)
+		thenExit(t, whenRun(t, "sweep"), 0)
+		const changes, outputs = `SELECT count(*) FROM file_changes`, `SELECT count(*) FROM tool_outputs`
+		const messages, chunks = `SELECT count(*) FROM messages`, `SELECT count(*) FROM chunks`
+		if fc, to := countRows(t, db, changes), countRows(t, db, outputs); fc != 1 || to != 1 {
+			t.Fatalf("fixture: %d file changes and %d tool outputs, want 1 and 1", fc, to)
+		}
+		msgsBefore, chunksBefore := countRows(t, db, messages), countRows(t, db, chunks)
+
+		// The damage, and what it leaves for each command to do.
+		orphans, extrasBefore := 0, 1
+		switch c.Get("damage") {
+		case "superseded-line":
+			givenRows(t, db, `UPDATE records SET superseded=1 WHERE uuid='a1'`)
+			orphans = 1
+		case "extras-lost":
+			givenRows(t, db, `DELETE FROM file_fts`, `DELETE FROM file_changes`, `DELETE FROM tool_fts`, `DELETE FROM tool_outputs`)
+			extrasBefore = 0
+		}
+
+		r := whenRun(t, c.Get("command"))
+		thenExit(t, r, 0)
+
+		wantMsgs, wantChunks, wantExtras := msgsBefore, chunksBefore, extrasBefore
+		if c.Is("command", "repair") {
+			thenStdoutHas(t, r, fmt.Sprintf("repair: deleted %d orphan messages, %d chunks, 0 chunk_vec rows, 0 tool_fts rows; recomputed %d sessions; rebuilt chunk_fts and tool_fts",
+				orphans, orphans, orphans))
+			wantMsgs, wantChunks = msgsBefore-orphans, chunksBefore-orphans
+		} else {
+			thenStdoutHas(t, r, fmt.Sprintf("rebuild-extras: file_changes %d -> 1, tool_outputs %d -> 1;", extrasBefore, extrasBefore))
+			wantExtras = 1
+		}
+		for q, want := range map[string]int{messages: wantMsgs, chunks: wantChunks, changes: wantExtras, outputs: wantExtras} {
+			if got := countRows(t, db, q); got != want {
+				t.Errorf("%s = %d, want %d", strings.TrimPrefix(q, "SELECT count(*) FROM "), got, want)
+			}
+		}
+		if c.Is("command", "repair") && orphans == 1 {
+			// The superseded line is no longer found; the user line of the same session still is.
+			thenStdoutLacks(t, whenRun(t, "search", "missing index on the table", "--mode", "fts"), tsid)
+			thenStdoutHas(t, whenRun(t, "search", "zebrafish migration problem", "--mode", "fts"), tsid[:8])
 		}
 	})
 }

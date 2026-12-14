@@ -66,9 +66,15 @@ func TestDrainMatrix(t *testing.T) {
 			{Name: "lock", Levels: []string{"free", "held"}},
 			{Name: "daily cap", Levels: []string{"none", "used up"}},
 		},
-		// Full: 48 drains, and the lock, the cap and an empty queue each
-		// decide whether the embedder is asked at all.
+		// Full over what remains: the lock, the cap and an empty queue each
+		// decide whether the embedder is asked at all, in that order.
 		Strategy: matrixtest.Full,
+		Exclude: []matrixtest.Exclusion{
+			{Reason: "a held lock, an empty queue and a used-up cap each end the drain before the embedder is asked, so its answer cannot matter: one answer is tried",
+				Match: func(c matrixtest.Combo) bool {
+					return !c.Is("embedder", replyOK) && (c.Is("lock", "held") || c.Is("pending", "none") || c.Is("daily cap", "used up"))
+				}},
+		},
 	}
 	matrixtest.Run(t, m, func(t *testing.T, c matrixtest.Combo) {
 		st := givenChunks(t, map[string]int{"none": 0, "one": 1, "several": 3}[c.Get("pending")])
