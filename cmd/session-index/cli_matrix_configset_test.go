@@ -204,7 +204,17 @@ func TestCLIConfigShowInitAndUsage(t *testing.T) {
 
 	r := whenRun(t, "config")
 	thenExit(t, r, 0)
-	thenStdoutHas(t, r, path+" (not found: defaults and environment only)")
+	// The output is JSON, in which a Windows path has its backslashes
+	// escaped: the value is read, not searched for in the text.
+	var shown struct {
+		Source string `json:"_source"`
+	}
+	if err := json.Unmarshal([]byte(r.out), &shown); err != nil {
+		t.Fatalf("config printed no JSON (%v):\n%s", err, r.out)
+	}
+	if want := path + " (not found: defaults and environment only)"; shown.Source != want {
+		t.Fatalf("_source %q, want %q", shown.Source, want)
+	}
 
 	for _, args := range [][]string{{"config", "bogus"}, {"config", "init", "extra"}} {
 		r = whenRun(t, args...)
