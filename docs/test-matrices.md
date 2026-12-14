@@ -13,7 +13,7 @@ those documents, unedited. Regenerate this page after changing a matrix.
 Tests are written as given / when / then steps shared by the matrices and the
 table tests of a package.
 
-- `cmd/session-index/cli_steps_test.go`: `givenArchive`, `givenConfig`, `givenTranscript`, `givenWorkSession`, `thenExit`, `thenNoArchive`, `thenStderrHas`, `thenStdoutHas`, `thenStdoutLacks`, `whenRun`, `whenRunWithInput`
+- `cmd/session-index/cli_steps_test.go`: `givenArchive`, `givenConfig`, `givenSideSession`, `givenSilentInput`, `givenTranscript`, `givenWorkSession`, `thenExit`, `thenNoArchive`, `thenStderrHas`, `thenStdoutHas`, `thenStdoutLacks`, `whenRun`, `whenRunWithInput`
 - `cmd/session-index/cli_maint_steps_test.go`: `givenHealthyInstall`, `givenRows`, `givenSeedTranscript`, `thenArchiveCounts`
 - `internal/usage/steps_test.go`: `givenArchive`, `givenFile`, `givenPricing`, `givenRecord`, `givenSession`, `givenUsage`, `thenUSD`, `whenLoaded`
 - `internal/keys/matrix_test.go`: `givenEditedKeyFile`, `givenKeyDir`, `givenKeyFile`
@@ -21,6 +21,7 @@ table tests of a package.
 - `internal/ingest/steps_test.go`: `givenAppended`, `givenFailingWrite`, `givenMissingTable`, `givenProfileTree`, `givenTranscript`, `thenCount`, `thenInBackoff`, `thenLossless`, `thenNotInBackoff`, `thenRows`, `whenIngested`, `whenIngestFails`, `whenSwept`
 - `internal/restore/edge_test.go`: `givenAsset`
 - `internal/restore/steps_test.go`: `givenArchivedProfile`, `givenOriginalsGone`, `thenMtime`, `thenPlaced`, `thenRefused`, `thenTreeHolds`
+- `internal/store/verify_pending_test.go`: `givenSeededPlainArchive`
 - `internal/store/steps_test.go`: `givenArchiveFile`, `givenBareArchive`, `givenClosedDB`, `givenKey`, `givenKeyDir`, `givenMarker`, `givenOpen`, `thenCount`, `thenErrHas`, `thenErrIs`, `thenFileState`, `thenNoLeftovers`, `thenSeedIntact`, `whenOpened`
 - `internal/store/fault_driver_test.go`, `internal/store/fault_sweep_test.go`: a database driver that fails a chosen statement (`openFaulty`, `sqlFaults`), and the sweep that fails each statement of an operation in turn
 - `internal/search/steps_test.go`: `givenEmbedder`, `givenIndex`, `thenChunkSet`, `thenChunksInOrder`, `thenRoute`, `whenSearch`
@@ -437,7 +438,7 @@ Combinations:
 
 ### usage cost
 
-Test: `TestCostMatrix`. Strategy: full factorial. Combinations run: 120 of 120 possible (120 after exclusions).
+Test: `TestCostMatrix`. Strategy: full factorial. Combinations run: 44 of 120 possible (44 after exclusions).
 
 | Dimension | Levels |
 |---|---|
@@ -446,6 +447,12 @@ Test: `TestCostMatrix`. Strategy: full factorial. Combinations run: 120 of 120 p
 | speed | standard, fast |
 | geo | global, us |
 | override | none, partial, full |
+
+| Excluded | Combinations removed |
+|---|---|
+| only Haiku 5.5 has a long-context tier; the prompt size is not a condition of any other model's price | 48 |
+| fast mode is tried on one model with a fast price (Opus 5.5) and one without (Sonnet 4.5); the other models repeat the second case | 24 |
+| a model without a price costs nothing wherever it ran: US-only inference has nothing to multiply | 4 |
 
 Combinations:
 
@@ -461,42 +468,18 @@ Combinations:
 - model=opus-5-5,prompt=small,speed=fast,geo=us,override=none
 - model=opus-5-5,prompt=small,speed=fast,geo=us,override=partial
 - model=opus-5-5,prompt=small,speed=fast,geo=us,override=full
-- model=opus-5-5,prompt=over-100k,speed=standard,geo=global,override=none
-- model=opus-5-5,prompt=over-100k,speed=standard,geo=global,override=partial
-- model=opus-5-5,prompt=over-100k,speed=standard,geo=global,override=full
-- model=opus-5-5,prompt=over-100k,speed=standard,geo=us,override=none
-- model=opus-5-5,prompt=over-100k,speed=standard,geo=us,override=partial
-- model=opus-5-5,prompt=over-100k,speed=standard,geo=us,override=full
-- model=opus-5-5,prompt=over-100k,speed=fast,geo=global,override=none
-- model=opus-5-5,prompt=over-100k,speed=fast,geo=global,override=partial
-- model=opus-5-5,prompt=over-100k,speed=fast,geo=global,override=full
-- model=opus-5-5,prompt=over-100k,speed=fast,geo=us,override=none
-- model=opus-5-5,prompt=over-100k,speed=fast,geo=us,override=partial
-- model=opus-5-5,prompt=over-100k,speed=fast,geo=us,override=full
 - model=haiku-5-5,prompt=small,speed=standard,geo=global,override=none
 - model=haiku-5-5,prompt=small,speed=standard,geo=global,override=partial
 - model=haiku-5-5,prompt=small,speed=standard,geo=global,override=full
 - model=haiku-5-5,prompt=small,speed=standard,geo=us,override=none
 - model=haiku-5-5,prompt=small,speed=standard,geo=us,override=partial
 - model=haiku-5-5,prompt=small,speed=standard,geo=us,override=full
-- model=haiku-5-5,prompt=small,speed=fast,geo=global,override=none
-- model=haiku-5-5,prompt=small,speed=fast,geo=global,override=partial
-- model=haiku-5-5,prompt=small,speed=fast,geo=global,override=full
-- model=haiku-5-5,prompt=small,speed=fast,geo=us,override=none
-- model=haiku-5-5,prompt=small,speed=fast,geo=us,override=partial
-- model=haiku-5-5,prompt=small,speed=fast,geo=us,override=full
 - model=haiku-5-5,prompt=over-100k,speed=standard,geo=global,override=none
 - model=haiku-5-5,prompt=over-100k,speed=standard,geo=global,override=partial
 - model=haiku-5-5,prompt=over-100k,speed=standard,geo=global,override=full
 - model=haiku-5-5,prompt=over-100k,speed=standard,geo=us,override=none
 - model=haiku-5-5,prompt=over-100k,speed=standard,geo=us,override=partial
 - model=haiku-5-5,prompt=over-100k,speed=standard,geo=us,override=full
-- model=haiku-5-5,prompt=over-100k,speed=fast,geo=global,override=none
-- model=haiku-5-5,prompt=over-100k,speed=fast,geo=global,override=partial
-- model=haiku-5-5,prompt=over-100k,speed=fast,geo=global,override=full
-- model=haiku-5-5,prompt=over-100k,speed=fast,geo=us,override=none
-- model=haiku-5-5,prompt=over-100k,speed=fast,geo=us,override=partial
-- model=haiku-5-5,prompt=over-100k,speed=fast,geo=us,override=full
 - model=sonnet-4-5,prompt=small,speed=standard,geo=global,override=none
 - model=sonnet-4-5,prompt=small,speed=standard,geo=global,override=partial
 - model=sonnet-4-5,prompt=small,speed=standard,geo=global,override=full
@@ -509,66 +492,14 @@ Combinations:
 - model=sonnet-4-5,prompt=small,speed=fast,geo=us,override=none
 - model=sonnet-4-5,prompt=small,speed=fast,geo=us,override=partial
 - model=sonnet-4-5,prompt=small,speed=fast,geo=us,override=full
-- model=sonnet-4-5,prompt=over-100k,speed=standard,geo=global,override=none
-- model=sonnet-4-5,prompt=over-100k,speed=standard,geo=global,override=partial
-- model=sonnet-4-5,prompt=over-100k,speed=standard,geo=global,override=full
-- model=sonnet-4-5,prompt=over-100k,speed=standard,geo=us,override=none
-- model=sonnet-4-5,prompt=over-100k,speed=standard,geo=us,override=partial
-- model=sonnet-4-5,prompt=over-100k,speed=standard,geo=us,override=full
-- model=sonnet-4-5,prompt=over-100k,speed=fast,geo=global,override=none
-- model=sonnet-4-5,prompt=over-100k,speed=fast,geo=global,override=partial
-- model=sonnet-4-5,prompt=over-100k,speed=fast,geo=global,override=full
-- model=sonnet-4-5,prompt=over-100k,speed=fast,geo=us,override=none
-- model=sonnet-4-5,prompt=over-100k,speed=fast,geo=us,override=partial
-- model=sonnet-4-5,prompt=over-100k,speed=fast,geo=us,override=full
 - model=unknown-claude,prompt=small,speed=standard,geo=global,override=none
 - model=unknown-claude,prompt=small,speed=standard,geo=global,override=partial
 - model=unknown-claude,prompt=small,speed=standard,geo=global,override=full
-- model=unknown-claude,prompt=small,speed=standard,geo=us,override=none
-- model=unknown-claude,prompt=small,speed=standard,geo=us,override=partial
 - model=unknown-claude,prompt=small,speed=standard,geo=us,override=full
-- model=unknown-claude,prompt=small,speed=fast,geo=global,override=none
-- model=unknown-claude,prompt=small,speed=fast,geo=global,override=partial
-- model=unknown-claude,prompt=small,speed=fast,geo=global,override=full
-- model=unknown-claude,prompt=small,speed=fast,geo=us,override=none
-- model=unknown-claude,prompt=small,speed=fast,geo=us,override=partial
-- model=unknown-claude,prompt=small,speed=fast,geo=us,override=full
-- model=unknown-claude,prompt=over-100k,speed=standard,geo=global,override=none
-- model=unknown-claude,prompt=over-100k,speed=standard,geo=global,override=partial
-- model=unknown-claude,prompt=over-100k,speed=standard,geo=global,override=full
-- model=unknown-claude,prompt=over-100k,speed=standard,geo=us,override=none
-- model=unknown-claude,prompt=over-100k,speed=standard,geo=us,override=partial
-- model=unknown-claude,prompt=over-100k,speed=standard,geo=us,override=full
-- model=unknown-claude,prompt=over-100k,speed=fast,geo=global,override=none
-- model=unknown-claude,prompt=over-100k,speed=fast,geo=global,override=partial
-- model=unknown-claude,prompt=over-100k,speed=fast,geo=global,override=full
-- model=unknown-claude,prompt=over-100k,speed=fast,geo=us,override=none
-- model=unknown-claude,prompt=over-100k,speed=fast,geo=us,override=partial
-- model=unknown-claude,prompt=over-100k,speed=fast,geo=us,override=full
 - model=local,prompt=small,speed=standard,geo=global,override=none
 - model=local,prompt=small,speed=standard,geo=global,override=partial
 - model=local,prompt=small,speed=standard,geo=global,override=full
-- model=local,prompt=small,speed=standard,geo=us,override=none
-- model=local,prompt=small,speed=standard,geo=us,override=partial
 - model=local,prompt=small,speed=standard,geo=us,override=full
-- model=local,prompt=small,speed=fast,geo=global,override=none
-- model=local,prompt=small,speed=fast,geo=global,override=partial
-- model=local,prompt=small,speed=fast,geo=global,override=full
-- model=local,prompt=small,speed=fast,geo=us,override=none
-- model=local,prompt=small,speed=fast,geo=us,override=partial
-- model=local,prompt=small,speed=fast,geo=us,override=full
-- model=local,prompt=over-100k,speed=standard,geo=global,override=none
-- model=local,prompt=over-100k,speed=standard,geo=global,override=partial
-- model=local,prompt=over-100k,speed=standard,geo=global,override=full
-- model=local,prompt=over-100k,speed=standard,geo=us,override=none
-- model=local,prompt=over-100k,speed=standard,geo=us,override=partial
-- model=local,prompt=over-100k,speed=standard,geo=us,override=full
-- model=local,prompt=over-100k,speed=fast,geo=global,override=none
-- model=local,prompt=over-100k,speed=fast,geo=global,override=partial
-- model=local,prompt=over-100k,speed=fast,geo=global,override=full
-- model=local,prompt=over-100k,speed=fast,geo=us,override=none
-- model=local,prompt=over-100k,speed=fast,geo=us,override=partial
-- model=local,prompt=over-100k,speed=fast,geo=us,override=full
 
 ### default archive location
 
@@ -600,7 +531,7 @@ Combinations:
 
 ### embed drain
 
-Test: `TestDrainMatrix`. Strategy: full factorial. Combinations run: 48 of 48 possible (48 after exclusions).
+Test: `TestDrainMatrix`. Strategy: full factorial. Combinations run: 18 of 48 possible (18 after exclusions).
 
 | Dimension | Levels |
 |---|---|
@@ -609,56 +540,30 @@ Test: `TestDrainMatrix`. Strategy: full factorial. Combinations run: 48 of 48 po
 | lock | free, held |
 | daily cap | none, used up |
 
+| Excluded | Combinations removed |
+|---|---|
+| a held lock, an empty queue and a used-up cap each end the drain before the embedder is asked, so its answer cannot matter: one answer is tried | 30 |
+
 Combinations:
 
 - pending=none,embedder=ok,lock=free,daily cap=none
 - pending=none,embedder=ok,lock=free,daily cap=used up
 - pending=none,embedder=ok,lock=held,daily cap=none
 - pending=none,embedder=ok,lock=held,daily cap=used up
-- pending=none,embedder=down,lock=free,daily cap=none
-- pending=none,embedder=down,lock=free,daily cap=used up
-- pending=none,embedder=down,lock=held,daily cap=none
-- pending=none,embedder=down,lock=held,daily cap=used up
-- pending=none,embedder=rejects one,lock=free,daily cap=none
-- pending=none,embedder=rejects one,lock=free,daily cap=used up
-- pending=none,embedder=rejects one,lock=held,daily cap=none
-- pending=none,embedder=rejects one,lock=held,daily cap=used up
-- pending=none,embedder=wrong dimension,lock=free,daily cap=none
-- pending=none,embedder=wrong dimension,lock=free,daily cap=used up
-- pending=none,embedder=wrong dimension,lock=held,daily cap=none
-- pending=none,embedder=wrong dimension,lock=held,daily cap=used up
 - pending=one,embedder=ok,lock=free,daily cap=none
 - pending=one,embedder=ok,lock=free,daily cap=used up
 - pending=one,embedder=ok,lock=held,daily cap=none
 - pending=one,embedder=ok,lock=held,daily cap=used up
 - pending=one,embedder=down,lock=free,daily cap=none
-- pending=one,embedder=down,lock=free,daily cap=used up
-- pending=one,embedder=down,lock=held,daily cap=none
-- pending=one,embedder=down,lock=held,daily cap=used up
 - pending=one,embedder=rejects one,lock=free,daily cap=none
-- pending=one,embedder=rejects one,lock=free,daily cap=used up
-- pending=one,embedder=rejects one,lock=held,daily cap=none
-- pending=one,embedder=rejects one,lock=held,daily cap=used up
 - pending=one,embedder=wrong dimension,lock=free,daily cap=none
-- pending=one,embedder=wrong dimension,lock=free,daily cap=used up
-- pending=one,embedder=wrong dimension,lock=held,daily cap=none
-- pending=one,embedder=wrong dimension,lock=held,daily cap=used up
 - pending=several,embedder=ok,lock=free,daily cap=none
 - pending=several,embedder=ok,lock=free,daily cap=used up
 - pending=several,embedder=ok,lock=held,daily cap=none
 - pending=several,embedder=ok,lock=held,daily cap=used up
 - pending=several,embedder=down,lock=free,daily cap=none
-- pending=several,embedder=down,lock=free,daily cap=used up
-- pending=several,embedder=down,lock=held,daily cap=none
-- pending=several,embedder=down,lock=held,daily cap=used up
 - pending=several,embedder=rejects one,lock=free,daily cap=none
-- pending=several,embedder=rejects one,lock=free,daily cap=used up
-- pending=several,embedder=rejects one,lock=held,daily cap=none
-- pending=several,embedder=rejects one,lock=held,daily cap=used up
 - pending=several,embedder=wrong dimension,lock=free,daily cap=none
-- pending=several,embedder=wrong dimension,lock=free,daily cap=used up
-- pending=several,embedder=wrong dimension,lock=held,daily cap=none
-- pending=several,embedder=wrong dimension,lock=held,daily cap=used up
 
 ### encryption commands
 
@@ -1012,7 +917,7 @@ Combinations:
 
 ### maintenance commands
 
-Test: `TestMaintenanceCommandMatrix`. Strategy: full factorial. Combinations run: 72 of 72 possible (72 after exclusions).
+Test: `TestMaintenanceCommandMatrix`. Strategy: full factorial. Combinations run: 45 of 72 possible (45 after exclusions).
 
 | Dimension | Levels |
 |---|---|
@@ -1020,80 +925,57 @@ Test: `TestMaintenanceCommandMatrix`. Strategy: full factorial. Combinations run
 | archive | absent, empty, populated, encrypted-locked |
 | flags | valid, unknown |
 
+| Excluded | Combinations removed |
+|---|---|
+| a flag error is reported before the archive is opened, so it is tried in one archive state: absent, where an archive opened by mistake would show as a new file | 27 |
+
 Combinations:
 
 - command=sweep,archive=absent,flags=valid
 - command=sweep,archive=absent,flags=unknown
 - command=sweep,archive=empty,flags=valid
-- command=sweep,archive=empty,flags=unknown
 - command=sweep,archive=populated,flags=valid
-- command=sweep,archive=populated,flags=unknown
 - command=sweep,archive=encrypted-locked,flags=valid
-- command=sweep,archive=encrypted-locked,flags=unknown
 - command=ingest,archive=absent,flags=valid
 - command=ingest,archive=absent,flags=unknown
 - command=ingest,archive=empty,flags=valid
-- command=ingest,archive=empty,flags=unknown
 - command=ingest,archive=populated,flags=valid
-- command=ingest,archive=populated,flags=unknown
 - command=ingest,archive=encrypted-locked,flags=valid
-- command=ingest,archive=encrypted-locked,flags=unknown
 - command=backfill,archive=absent,flags=valid
 - command=backfill,archive=absent,flags=unknown
 - command=backfill,archive=empty,flags=valid
-- command=backfill,archive=empty,flags=unknown
 - command=backfill,archive=populated,flags=valid
-- command=backfill,archive=populated,flags=unknown
 - command=backfill,archive=encrypted-locked,flags=valid
-- command=backfill,archive=encrypted-locked,flags=unknown
 - command=repair,archive=absent,flags=valid
 - command=repair,archive=absent,flags=unknown
 - command=repair,archive=empty,flags=valid
-- command=repair,archive=empty,flags=unknown
 - command=repair,archive=populated,flags=valid
-- command=repair,archive=populated,flags=unknown
 - command=repair,archive=encrypted-locked,flags=valid
-- command=repair,archive=encrypted-locked,flags=unknown
 - command=vacuum,archive=absent,flags=valid
 - command=vacuum,archive=absent,flags=unknown
 - command=vacuum,archive=empty,flags=valid
-- command=vacuum,archive=empty,flags=unknown
 - command=vacuum,archive=populated,flags=valid
-- command=vacuum,archive=populated,flags=unknown
 - command=vacuum,archive=encrypted-locked,flags=valid
-- command=vacuum,archive=encrypted-locked,flags=unknown
 - command=rebuild-derived,archive=absent,flags=valid
 - command=rebuild-derived,archive=absent,flags=unknown
 - command=rebuild-derived,archive=empty,flags=valid
-- command=rebuild-derived,archive=empty,flags=unknown
 - command=rebuild-derived,archive=populated,flags=valid
-- command=rebuild-derived,archive=populated,flags=unknown
 - command=rebuild-derived,archive=encrypted-locked,flags=valid
-- command=rebuild-derived,archive=encrypted-locked,flags=unknown
 - command=rebuild-extras,archive=absent,flags=valid
 - command=rebuild-extras,archive=absent,flags=unknown
 - command=rebuild-extras,archive=empty,flags=valid
-- command=rebuild-extras,archive=empty,flags=unknown
 - command=rebuild-extras,archive=populated,flags=valid
-- command=rebuild-extras,archive=populated,flags=unknown
 - command=rebuild-extras,archive=encrypted-locked,flags=valid
-- command=rebuild-extras,archive=encrypted-locked,flags=unknown
 - command=doctor,archive=absent,flags=valid
 - command=doctor,archive=absent,flags=unknown
 - command=doctor,archive=empty,flags=valid
-- command=doctor,archive=empty,flags=unknown
 - command=doctor,archive=populated,flags=valid
-- command=doctor,archive=populated,flags=unknown
 - command=doctor,archive=encrypted-locked,flags=valid
-- command=doctor,archive=encrypted-locked,flags=unknown
 - command=doctor-full,archive=absent,flags=valid
 - command=doctor-full,archive=absent,flags=unknown
 - command=doctor-full,archive=empty,flags=valid
-- command=doctor-full,archive=empty,flags=unknown
 - command=doctor-full,archive=populated,flags=valid
-- command=doctor-full,archive=populated,flags=unknown
 - command=doctor-full,archive=encrypted-locked,flags=valid
-- command=doctor-full,archive=encrypted-locked,flags=unknown
 
 ### maintenance-fault
 
@@ -1229,7 +1111,7 @@ Combinations:
 
 ### open an archive
 
-Test: `TestOpenMatrix`. Strategy: full factorial. Combinations run: 64 of 80 possible (64 after exclusions).
+Test: `TestOpenMatrix`. Strategy: full factorial. Combinations run: 42 of 80 possible (42 after exclusions).
 
 | Dimension | Levels |
 |---|---|
@@ -1241,87 +1123,84 @@ Test: `TestOpenMatrix`. Strategy: full factorial. Combinations run: 64 of 80 pos
 | Excluded | Combinations removed |
 |---|---|
 | a cached key can only be the wrong one for an archive that was encrypted with another; without an encrypted archive it is the unlocked case | 16 |
+| a marker refuses the open before any key is looked at, so with a marker one key state (no key file) stands for all | 22 |
 
 Combinations:
 
 - mode=read-write,file=absent,key=no-key-file,marker=none
 - mode=read-write,file=absent,key=no-key-file,marker=present
 - mode=read-write,file=absent,key=unlocked,marker=none
-- mode=read-write,file=absent,key=unlocked,marker=present
 - mode=read-write,file=absent,key=locked,marker=none
-- mode=read-write,file=absent,key=locked,marker=present
 - mode=read-write,file=empty,key=no-key-file,marker=none
 - mode=read-write,file=empty,key=no-key-file,marker=present
 - mode=read-write,file=empty,key=unlocked,marker=none
-- mode=read-write,file=empty,key=unlocked,marker=present
 - mode=read-write,file=empty,key=locked,marker=none
-- mode=read-write,file=empty,key=locked,marker=present
 - mode=read-write,file=plain,key=no-key-file,marker=none
 - mode=read-write,file=plain,key=no-key-file,marker=present
 - mode=read-write,file=plain,key=unlocked,marker=none
-- mode=read-write,file=plain,key=unlocked,marker=present
 - mode=read-write,file=plain,key=locked,marker=none
-- mode=read-write,file=plain,key=locked,marker=present
 - mode=read-write,file=plain-earlier,key=no-key-file,marker=none
 - mode=read-write,file=plain-earlier,key=no-key-file,marker=present
 - mode=read-write,file=plain-earlier,key=unlocked,marker=none
-- mode=read-write,file=plain-earlier,key=unlocked,marker=present
 - mode=read-write,file=plain-earlier,key=locked,marker=none
-- mode=read-write,file=plain-earlier,key=locked,marker=present
 - mode=read-write,file=encrypted,key=no-key-file,marker=none
 - mode=read-write,file=encrypted,key=no-key-file,marker=present
 - mode=read-write,file=encrypted,key=unlocked,marker=none
-- mode=read-write,file=encrypted,key=unlocked,marker=present
 - mode=read-write,file=encrypted,key=wrong,marker=none
-- mode=read-write,file=encrypted,key=wrong,marker=present
 - mode=read-write,file=encrypted,key=locked,marker=none
-- mode=read-write,file=encrypted,key=locked,marker=present
 - mode=read-only,file=absent,key=no-key-file,marker=none
 - mode=read-only,file=absent,key=no-key-file,marker=present
 - mode=read-only,file=absent,key=unlocked,marker=none
-- mode=read-only,file=absent,key=unlocked,marker=present
 - mode=read-only,file=absent,key=locked,marker=none
-- mode=read-only,file=absent,key=locked,marker=present
 - mode=read-only,file=empty,key=no-key-file,marker=none
 - mode=read-only,file=empty,key=no-key-file,marker=present
 - mode=read-only,file=empty,key=unlocked,marker=none
-- mode=read-only,file=empty,key=unlocked,marker=present
 - mode=read-only,file=empty,key=locked,marker=none
-- mode=read-only,file=empty,key=locked,marker=present
 - mode=read-only,file=plain,key=no-key-file,marker=none
 - mode=read-only,file=plain,key=no-key-file,marker=present
 - mode=read-only,file=plain,key=unlocked,marker=none
-- mode=read-only,file=plain,key=unlocked,marker=present
 - mode=read-only,file=plain,key=locked,marker=none
-- mode=read-only,file=plain,key=locked,marker=present
 - mode=read-only,file=plain-earlier,key=no-key-file,marker=none
 - mode=read-only,file=plain-earlier,key=no-key-file,marker=present
 - mode=read-only,file=plain-earlier,key=unlocked,marker=none
-- mode=read-only,file=plain-earlier,key=unlocked,marker=present
 - mode=read-only,file=plain-earlier,key=locked,marker=none
-- mode=read-only,file=plain-earlier,key=locked,marker=present
 - mode=read-only,file=encrypted,key=no-key-file,marker=none
 - mode=read-only,file=encrypted,key=no-key-file,marker=present
 - mode=read-only,file=encrypted,key=unlocked,marker=none
-- mode=read-only,file=encrypted,key=unlocked,marker=present
 - mode=read-only,file=encrypted,key=wrong,marker=none
-- mode=read-only,file=encrypted,key=wrong,marker=present
 - mode=read-only,file=encrypted,key=locked,marker=none
-- mode=read-only,file=encrypted,key=locked,marker=present
+
+### repairing commands on a damaged archive
+
+Test: `TestRepairCommandsOnADamagedArchiveMatrix`. Strategy: full factorial. Combinations run: 6 of 6 possible (6 after exclusions).
+
+| Dimension | Levels |
+|---|---|
+| command | repair, rebuild-extras |
+| damage | none, superseded-line, extras-lost |
+
+Combinations:
+
+- command=repair,damage=none
+- command=repair,damage=superseded-line
+- command=repair,damage=extras-lost
+- command=rebuild-extras,damage=none
+- command=rebuild-extras,damage=superseded-line
+- command=rebuild-extras,damage=extras-lost
 
 ### provider replies
 
-Test: `TestReplyMatrix`. Strategy: full factorial. Combinations run: 109 of 140 possible (109 after exclusions).
+Test: `TestReplyMatrix`. Strategy: full factorial. Combinations run: 126 of 160 possible (126 after exclusions).
 
 | Dimension | Levels |
 |---|---|
 | provider | ollama, openai, anthropic, bedrock |
 | operation | embed documents, embed query, summarize, embedder health, summarizer health |
-| reply | ok, unauthorized, throttled once, server error, server down, malformed, wrong dimensions |
+| reply | ok, unauthorized, throttled once, throttled, server error, server down, malformed, wrong dimensions |
 
 | Excluded | Combinations removed |
 |---|---|
-| Anthropic has no embeddings endpoint, so there is no anthropic embedder (EmbedConfig.Validate refuses it) | 21 |
+| Anthropic has no embeddings endpoint, so there is no anthropic embedder (EmbedConfig.Validate refuses it) | 24 |
 | a summarizer's answer holds no vectors, so it cannot have the wrong dimensions | 8 |
 | the health check of the ollama and openai embedders reads the model list, which holds no vectors | 2 |
 
@@ -1330,6 +1209,7 @@ Combinations:
 - provider=ollama,operation=embed documents,reply=ok
 - provider=ollama,operation=embed documents,reply=unauthorized
 - provider=ollama,operation=embed documents,reply=throttled once
+- provider=ollama,operation=embed documents,reply=throttled
 - provider=ollama,operation=embed documents,reply=server error
 - provider=ollama,operation=embed documents,reply=server down
 - provider=ollama,operation=embed documents,reply=malformed
@@ -1337,6 +1217,7 @@ Combinations:
 - provider=ollama,operation=embed query,reply=ok
 - provider=ollama,operation=embed query,reply=unauthorized
 - provider=ollama,operation=embed query,reply=throttled once
+- provider=ollama,operation=embed query,reply=throttled
 - provider=ollama,operation=embed query,reply=server error
 - provider=ollama,operation=embed query,reply=server down
 - provider=ollama,operation=embed query,reply=malformed
@@ -1344,24 +1225,28 @@ Combinations:
 - provider=ollama,operation=summarize,reply=ok
 - provider=ollama,operation=summarize,reply=unauthorized
 - provider=ollama,operation=summarize,reply=throttled once
+- provider=ollama,operation=summarize,reply=throttled
 - provider=ollama,operation=summarize,reply=server error
 - provider=ollama,operation=summarize,reply=server down
 - provider=ollama,operation=summarize,reply=malformed
 - provider=ollama,operation=embedder health,reply=ok
 - provider=ollama,operation=embedder health,reply=unauthorized
 - provider=ollama,operation=embedder health,reply=throttled once
+- provider=ollama,operation=embedder health,reply=throttled
 - provider=ollama,operation=embedder health,reply=server error
 - provider=ollama,operation=embedder health,reply=server down
 - provider=ollama,operation=embedder health,reply=malformed
 - provider=ollama,operation=summarizer health,reply=ok
 - provider=ollama,operation=summarizer health,reply=unauthorized
 - provider=ollama,operation=summarizer health,reply=throttled once
+- provider=ollama,operation=summarizer health,reply=throttled
 - provider=ollama,operation=summarizer health,reply=server error
 - provider=ollama,operation=summarizer health,reply=server down
 - provider=ollama,operation=summarizer health,reply=malformed
 - provider=openai,operation=embed documents,reply=ok
 - provider=openai,operation=embed documents,reply=unauthorized
 - provider=openai,operation=embed documents,reply=throttled once
+- provider=openai,operation=embed documents,reply=throttled
 - provider=openai,operation=embed documents,reply=server error
 - provider=openai,operation=embed documents,reply=server down
 - provider=openai,operation=embed documents,reply=malformed
@@ -1369,6 +1254,7 @@ Combinations:
 - provider=openai,operation=embed query,reply=ok
 - provider=openai,operation=embed query,reply=unauthorized
 - provider=openai,operation=embed query,reply=throttled once
+- provider=openai,operation=embed query,reply=throttled
 - provider=openai,operation=embed query,reply=server error
 - provider=openai,operation=embed query,reply=server down
 - provider=openai,operation=embed query,reply=malformed
@@ -1376,36 +1262,42 @@ Combinations:
 - provider=openai,operation=summarize,reply=ok
 - provider=openai,operation=summarize,reply=unauthorized
 - provider=openai,operation=summarize,reply=throttled once
+- provider=openai,operation=summarize,reply=throttled
 - provider=openai,operation=summarize,reply=server error
 - provider=openai,operation=summarize,reply=server down
 - provider=openai,operation=summarize,reply=malformed
 - provider=openai,operation=embedder health,reply=ok
 - provider=openai,operation=embedder health,reply=unauthorized
 - provider=openai,operation=embedder health,reply=throttled once
+- provider=openai,operation=embedder health,reply=throttled
 - provider=openai,operation=embedder health,reply=server error
 - provider=openai,operation=embedder health,reply=server down
 - provider=openai,operation=embedder health,reply=malformed
 - provider=openai,operation=summarizer health,reply=ok
 - provider=openai,operation=summarizer health,reply=unauthorized
 - provider=openai,operation=summarizer health,reply=throttled once
+- provider=openai,operation=summarizer health,reply=throttled
 - provider=openai,operation=summarizer health,reply=server error
 - provider=openai,operation=summarizer health,reply=server down
 - provider=openai,operation=summarizer health,reply=malformed
 - provider=anthropic,operation=summarize,reply=ok
 - provider=anthropic,operation=summarize,reply=unauthorized
 - provider=anthropic,operation=summarize,reply=throttled once
+- provider=anthropic,operation=summarize,reply=throttled
 - provider=anthropic,operation=summarize,reply=server error
 - provider=anthropic,operation=summarize,reply=server down
 - provider=anthropic,operation=summarize,reply=malformed
 - provider=anthropic,operation=summarizer health,reply=ok
 - provider=anthropic,operation=summarizer health,reply=unauthorized
 - provider=anthropic,operation=summarizer health,reply=throttled once
+- provider=anthropic,operation=summarizer health,reply=throttled
 - provider=anthropic,operation=summarizer health,reply=server error
 - provider=anthropic,operation=summarizer health,reply=server down
 - provider=anthropic,operation=summarizer health,reply=malformed
 - provider=bedrock,operation=embed documents,reply=ok
 - provider=bedrock,operation=embed documents,reply=unauthorized
 - provider=bedrock,operation=embed documents,reply=throttled once
+- provider=bedrock,operation=embed documents,reply=throttled
 - provider=bedrock,operation=embed documents,reply=server error
 - provider=bedrock,operation=embed documents,reply=server down
 - provider=bedrock,operation=embed documents,reply=malformed
@@ -1413,6 +1305,7 @@ Combinations:
 - provider=bedrock,operation=embed query,reply=ok
 - provider=bedrock,operation=embed query,reply=unauthorized
 - provider=bedrock,operation=embed query,reply=throttled once
+- provider=bedrock,operation=embed query,reply=throttled
 - provider=bedrock,operation=embed query,reply=server error
 - provider=bedrock,operation=embed query,reply=server down
 - provider=bedrock,operation=embed query,reply=malformed
@@ -1420,12 +1313,14 @@ Combinations:
 - provider=bedrock,operation=summarize,reply=ok
 - provider=bedrock,operation=summarize,reply=unauthorized
 - provider=bedrock,operation=summarize,reply=throttled once
+- provider=bedrock,operation=summarize,reply=throttled
 - provider=bedrock,operation=summarize,reply=server error
 - provider=bedrock,operation=summarize,reply=server down
 - provider=bedrock,operation=summarize,reply=malformed
 - provider=bedrock,operation=embedder health,reply=ok
 - provider=bedrock,operation=embedder health,reply=unauthorized
 - provider=bedrock,operation=embedder health,reply=throttled once
+- provider=bedrock,operation=embedder health,reply=throttled
 - provider=bedrock,operation=embedder health,reply=server error
 - provider=bedrock,operation=embedder health,reply=server down
 - provider=bedrock,operation=embedder health,reply=malformed
@@ -1433,6 +1328,7 @@ Combinations:
 - provider=bedrock,operation=summarizer health,reply=ok
 - provider=bedrock,operation=summarizer health,reply=unauthorized
 - provider=bedrock,operation=summarizer health,reply=throttled once
+- provider=bedrock,operation=summarizer health,reply=throttled
 - provider=bedrock,operation=summarizer health,reply=server error
 - provider=bedrock,operation=summarizer health,reply=server down
 - provider=bedrock,operation=summarizer health,reply=malformed
@@ -1481,52 +1377,64 @@ Combinations:
 
 ### search filters
 
-Test: `TestRunFilterMatrix`. Strategy: pairwise. Combinations run: 30 of 720 possible (720 after exclusions).
+Test: `TestRunFilterMatrix`. Strategy: pairwise. Combinations run: 42 of 1008 possible (1008 after exclusions).
 
 | Dimension | Levels |
 |---|---|
 | mode | auto, fts, vector, hybrid |
 | index | text+vectors, text-only, empty |
 | filter | since, project, role, kind, profile, none |
-| query | words, quoted phrase, identifier, unknown identifier, punctuation |
+| query | words, words reversed, any word, quoted phrase, identifier, unknown identifier, punctuation |
 | embedder | up, down |
 
 Combinations:
 
 - mode=auto,index=text+vectors,filter=since,query=words,embedder=up
-- mode=auto,index=text-only,filter=project,query=quoted phrase,embedder=down
-- mode=fts,index=text+vectors,filter=role,query=identifier,embedder=down
-- mode=fts,index=text-only,filter=kind,query=unknown identifier,embedder=up
-- mode=vector,index=empty,filter=since,query=unknown identifier,embedder=down
-- mode=hybrid,index=empty,filter=project,query=identifier,embedder=up
-- mode=vector,index=text+vectors,filter=profile,query=quoted phrase,embedder=up
-- mode=hybrid,index=text+vectors,filter=kind,query=punctuation,embedder=down
-- mode=auto,index=empty,filter=role,query=punctuation,embedder=up
+- mode=auto,index=text-only,filter=project,query=words reversed,embedder=down
+- mode=fts,index=text+vectors,filter=role,query=any word,embedder=down
+- mode=fts,index=text-only,filter=kind,query=quoted phrase,embedder=up
+- mode=vector,index=empty,filter=since,query=quoted phrase,embedder=down
+- mode=hybrid,index=empty,filter=project,query=any word,embedder=up
+- mode=vector,index=text+vectors,filter=profile,query=words reversed,embedder=up
+- mode=hybrid,index=text+vectors,filter=kind,query=identifier,embedder=down
+- mode=auto,index=empty,filter=role,query=identifier,embedder=up
 - mode=fts,index=empty,filter=profile,query=words,embedder=down
-- mode=vector,index=text-only,filter=none,query=words,embedder=up
-- mode=auto,index=text+vectors,filter=none,query=unknown identifier,embedder=down
-- mode=auto,index=text-only,filter=profile,query=identifier,embedder=up
-- mode=fts,index=text-only,filter=since,query=punctuation,embedder=up
-- mode=fts,index=empty,filter=none,query=quoted phrase,embedder=up
-- mode=hybrid,index=text-only,filter=role,query=words,embedder=up
-- mode=vector,index=text+vectors,filter=project,query=punctuation,embedder=up
-- mode=vector,index=empty,filter=kind,query=identifier,embedder=up
-- mode=hybrid,index=text+vectors,filter=since,query=quoted phrase,embedder=up
+- mode=vector,index=text-only,filter=none,query=unknown identifier,embedder=up
+- mode=auto,index=text+vectors,filter=none,query=punctuation,embedder=down
+- mode=hybrid,index=text-only,filter=since,query=punctuation,embedder=up
+- mode=auto,index=empty,filter=kind,query=unknown identifier,embedder=down
+- mode=auto,index=text-only,filter=profile,query=any word,embedder=up
+- mode=fts,index=text+vectors,filter=project,query=unknown identifier,embedder=up
+- mode=fts,index=empty,filter=none,query=words reversed,embedder=up
+- mode=vector,index=text-only,filter=role,query=words,embedder=up
+- mode=fts,index=text-only,filter=since,query=identifier,embedder=up
+- mode=vector,index=empty,filter=project,query=punctuation,embedder=up
+- mode=hybrid,index=text+vectors,filter=role,query=quoted phrase,embedder=up
+- mode=vector,index=text+vectors,filter=kind,query=any word,embedder=up
 - mode=hybrid,index=text+vectors,filter=profile,query=unknown identifier,embedder=up
-- mode=auto,index=text+vectors,filter=kind,query=words,embedder=up
-- mode=fts,index=text+vectors,filter=project,query=words,embedder=up
-- mode=vector,index=text+vectors,filter=role,query=quoted phrase,embedder=up
-- mode=hybrid,index=text+vectors,filter=none,query=identifier,embedder=up
-- mode=auto,index=text+vectors,filter=since,query=identifier,embedder=up
-- mode=auto,index=text+vectors,filter=project,query=unknown identifier,embedder=up
+- mode=hybrid,index=text+vectors,filter=none,query=words,embedder=up
+- mode=auto,index=text+vectors,filter=project,query=quoted phrase,embedder=up
+- mode=fts,index=text+vectors,filter=role,query=punctuation,embedder=up
+- mode=vector,index=text+vectors,filter=project,query=identifier,embedder=up
+- mode=hybrid,index=text+vectors,filter=since,query=words reversed,embedder=up
+- mode=auto,index=text+vectors,filter=since,query=any word,embedder=up
+- mode=auto,index=text+vectors,filter=since,query=unknown identifier,embedder=up
+- mode=auto,index=text+vectors,filter=project,query=words,embedder=up
+- mode=auto,index=text+vectors,filter=role,query=words reversed,embedder=up
 - mode=auto,index=text+vectors,filter=role,query=unknown identifier,embedder=up
-- mode=auto,index=text+vectors,filter=kind,query=quoted phrase,embedder=up
+- mode=auto,index=text+vectors,filter=kind,query=words,embedder=up
+- mode=auto,index=text+vectors,filter=kind,query=words reversed,embedder=up
+- mode=auto,index=text+vectors,filter=kind,query=punctuation,embedder=up
+- mode=auto,index=text+vectors,filter=profile,query=quoted phrase,embedder=up
+- mode=auto,index=text+vectors,filter=profile,query=identifier,embedder=up
 - mode=auto,index=text+vectors,filter=profile,query=punctuation,embedder=up
-- mode=auto,index=text+vectors,filter=none,query=punctuation,embedder=up
+- mode=auto,index=text+vectors,filter=none,query=any word,embedder=up
+- mode=auto,index=text+vectors,filter=none,query=quoted phrase,embedder=up
+- mode=auto,index=text+vectors,filter=none,query=identifier,embedder=up
 
 ### summarize run
 
-Test: `TestRunMatrix`. Strategy: full factorial. Combinations run: 45 of 45 possible (45 after exclusions).
+Test: `TestRunMatrix`. Strategy: full factorial. Combinations run: 17 of 45 possible (17 after exclusions).
 
 | Dimension | Levels |
 |---|---|
@@ -1534,148 +1442,108 @@ Test: `TestRunMatrix`. Strategy: full factorial. Combinations run: 45 of 45 poss
 | reply | summary, empty, refused, down, timeout |
 | earlier failure | none, parked, retried |
 
+| Excluded | Combinations removed |
+|---|---|
+| a parked item is not asked again, so the reply cannot matter: one reply is tried | 12 |
+| an item released with RetryFailed is an untried item again: one reply shows that it is asked, the rest repeat the untried rows | 12 |
+| a provider that is down or times out stores nothing, so the kind of item has nowhere to show: one kind is tried | 4 |
+
 Combinations:
 
 - kind=tool,reply=summary,earlier failure=none
 - kind=tool,reply=summary,earlier failure=parked
 - kind=tool,reply=summary,earlier failure=retried
 - kind=tool,reply=empty,earlier failure=none
-- kind=tool,reply=empty,earlier failure=parked
-- kind=tool,reply=empty,earlier failure=retried
 - kind=tool,reply=refused,earlier failure=none
-- kind=tool,reply=refused,earlier failure=parked
-- kind=tool,reply=refused,earlier failure=retried
 - kind=tool,reply=down,earlier failure=none
-- kind=tool,reply=down,earlier failure=parked
-- kind=tool,reply=down,earlier failure=retried
 - kind=tool,reply=timeout,earlier failure=none
-- kind=tool,reply=timeout,earlier failure=parked
-- kind=tool,reply=timeout,earlier failure=retried
 - kind=change,reply=summary,earlier failure=none
 - kind=change,reply=summary,earlier failure=parked
 - kind=change,reply=summary,earlier failure=retried
 - kind=change,reply=empty,earlier failure=none
-- kind=change,reply=empty,earlier failure=parked
-- kind=change,reply=empty,earlier failure=retried
 - kind=change,reply=refused,earlier failure=none
-- kind=change,reply=refused,earlier failure=parked
-- kind=change,reply=refused,earlier failure=retried
-- kind=change,reply=down,earlier failure=none
-- kind=change,reply=down,earlier failure=parked
-- kind=change,reply=down,earlier failure=retried
-- kind=change,reply=timeout,earlier failure=none
-- kind=change,reply=timeout,earlier failure=parked
-- kind=change,reply=timeout,earlier failure=retried
 - kind=asset,reply=summary,earlier failure=none
 - kind=asset,reply=summary,earlier failure=parked
 - kind=asset,reply=summary,earlier failure=retried
 - kind=asset,reply=empty,earlier failure=none
-- kind=asset,reply=empty,earlier failure=parked
-- kind=asset,reply=empty,earlier failure=retried
 - kind=asset,reply=refused,earlier failure=none
-- kind=asset,reply=refused,earlier failure=parked
-- kind=asset,reply=refused,earlier failure=retried
-- kind=asset,reply=down,earlier failure=none
-- kind=asset,reply=down,earlier failure=parked
-- kind=asset,reply=down,earlier failure=retried
-- kind=asset,reply=timeout,earlier failure=none
-- kind=asset,reply=timeout,earlier failure=parked
-- kind=asset,reply=timeout,earlier failure=retried
 
 ### search routing
 
-Test: `TestRunRoutingMatrix`. Strategy: full factorial. Combinations run: 80 of 80 possible (80 after exclusions).
+Test: `TestRunRoutingMatrix`. Strategy: full factorial. Combinations run: 56 of 112 possible (56 after exclusions).
 
 | Dimension | Levels |
 |---|---|
 | mode | auto, fts, vector, hybrid |
 | index | text+vectors, text-only |
-| filter | none |
-| query | words, quoted phrase, identifier, unknown identifier, punctuation |
+| query | words, words reversed, any word, quoted phrase, identifier, unknown identifier, punctuation |
 | embedder | up, down |
+
+| Excluded | Combinations removed |
+|---|---|
+| full-text mode never asks the embedder, so its answer cannot depend on it (TestFullTextModeNeverAsksTheEmbedder checks that once) | 14 |
+| vector mode embeds the query whatever its shape, and the fake embedder answers every query with one vector: the shape cannot change the result | 24 |
+| hybrid mode fails for its vector leg when the embedder is down, whatever the query | 12 |
+| with the embedder up, auto sends every query that is not identifier-shaped to vectors; words and punctuation stand for the other shapes | 6 |
 
 Combinations:
 
-- mode=auto,index=text+vectors,filter=none,query=words,embedder=up
-- mode=auto,index=text+vectors,filter=none,query=words,embedder=down
-- mode=auto,index=text+vectors,filter=none,query=quoted phrase,embedder=up
-- mode=auto,index=text+vectors,filter=none,query=quoted phrase,embedder=down
-- mode=auto,index=text+vectors,filter=none,query=identifier,embedder=up
-- mode=auto,index=text+vectors,filter=none,query=identifier,embedder=down
-- mode=auto,index=text+vectors,filter=none,query=unknown identifier,embedder=up
-- mode=auto,index=text+vectors,filter=none,query=unknown identifier,embedder=down
-- mode=auto,index=text+vectors,filter=none,query=punctuation,embedder=up
-- mode=auto,index=text+vectors,filter=none,query=punctuation,embedder=down
-- mode=auto,index=text-only,filter=none,query=words,embedder=up
-- mode=auto,index=text-only,filter=none,query=words,embedder=down
-- mode=auto,index=text-only,filter=none,query=quoted phrase,embedder=up
-- mode=auto,index=text-only,filter=none,query=quoted phrase,embedder=down
-- mode=auto,index=text-only,filter=none,query=identifier,embedder=up
-- mode=auto,index=text-only,filter=none,query=identifier,embedder=down
-- mode=auto,index=text-only,filter=none,query=unknown identifier,embedder=up
-- mode=auto,index=text-only,filter=none,query=unknown identifier,embedder=down
-- mode=auto,index=text-only,filter=none,query=punctuation,embedder=up
-- mode=auto,index=text-only,filter=none,query=punctuation,embedder=down
-- mode=fts,index=text+vectors,filter=none,query=words,embedder=up
-- mode=fts,index=text+vectors,filter=none,query=words,embedder=down
-- mode=fts,index=text+vectors,filter=none,query=quoted phrase,embedder=up
-- mode=fts,index=text+vectors,filter=none,query=quoted phrase,embedder=down
-- mode=fts,index=text+vectors,filter=none,query=identifier,embedder=up
-- mode=fts,index=text+vectors,filter=none,query=identifier,embedder=down
-- mode=fts,index=text+vectors,filter=none,query=unknown identifier,embedder=up
-- mode=fts,index=text+vectors,filter=none,query=unknown identifier,embedder=down
-- mode=fts,index=text+vectors,filter=none,query=punctuation,embedder=up
-- mode=fts,index=text+vectors,filter=none,query=punctuation,embedder=down
-- mode=fts,index=text-only,filter=none,query=words,embedder=up
-- mode=fts,index=text-only,filter=none,query=words,embedder=down
-- mode=fts,index=text-only,filter=none,query=quoted phrase,embedder=up
-- mode=fts,index=text-only,filter=none,query=quoted phrase,embedder=down
-- mode=fts,index=text-only,filter=none,query=identifier,embedder=up
-- mode=fts,index=text-only,filter=none,query=identifier,embedder=down
-- mode=fts,index=text-only,filter=none,query=unknown identifier,embedder=up
-- mode=fts,index=text-only,filter=none,query=unknown identifier,embedder=down
-- mode=fts,index=text-only,filter=none,query=punctuation,embedder=up
-- mode=fts,index=text-only,filter=none,query=punctuation,embedder=down
-- mode=vector,index=text+vectors,filter=none,query=words,embedder=up
-- mode=vector,index=text+vectors,filter=none,query=words,embedder=down
-- mode=vector,index=text+vectors,filter=none,query=quoted phrase,embedder=up
-- mode=vector,index=text+vectors,filter=none,query=quoted phrase,embedder=down
-- mode=vector,index=text+vectors,filter=none,query=identifier,embedder=up
-- mode=vector,index=text+vectors,filter=none,query=identifier,embedder=down
-- mode=vector,index=text+vectors,filter=none,query=unknown identifier,embedder=up
-- mode=vector,index=text+vectors,filter=none,query=unknown identifier,embedder=down
-- mode=vector,index=text+vectors,filter=none,query=punctuation,embedder=up
-- mode=vector,index=text+vectors,filter=none,query=punctuation,embedder=down
-- mode=vector,index=text-only,filter=none,query=words,embedder=up
-- mode=vector,index=text-only,filter=none,query=words,embedder=down
-- mode=vector,index=text-only,filter=none,query=quoted phrase,embedder=up
-- mode=vector,index=text-only,filter=none,query=quoted phrase,embedder=down
-- mode=vector,index=text-only,filter=none,query=identifier,embedder=up
-- mode=vector,index=text-only,filter=none,query=identifier,embedder=down
-- mode=vector,index=text-only,filter=none,query=unknown identifier,embedder=up
-- mode=vector,index=text-only,filter=none,query=unknown identifier,embedder=down
-- mode=vector,index=text-only,filter=none,query=punctuation,embedder=up
-- mode=vector,index=text-only,filter=none,query=punctuation,embedder=down
-- mode=hybrid,index=text+vectors,filter=none,query=words,embedder=up
-- mode=hybrid,index=text+vectors,filter=none,query=words,embedder=down
-- mode=hybrid,index=text+vectors,filter=none,query=quoted phrase,embedder=up
-- mode=hybrid,index=text+vectors,filter=none,query=quoted phrase,embedder=down
-- mode=hybrid,index=text+vectors,filter=none,query=identifier,embedder=up
-- mode=hybrid,index=text+vectors,filter=none,query=identifier,embedder=down
-- mode=hybrid,index=text+vectors,filter=none,query=unknown identifier,embedder=up
-- mode=hybrid,index=text+vectors,filter=none,query=unknown identifier,embedder=down
-- mode=hybrid,index=text+vectors,filter=none,query=punctuation,embedder=up
-- mode=hybrid,index=text+vectors,filter=none,query=punctuation,embedder=down
-- mode=hybrid,index=text-only,filter=none,query=words,embedder=up
-- mode=hybrid,index=text-only,filter=none,query=words,embedder=down
-- mode=hybrid,index=text-only,filter=none,query=quoted phrase,embedder=up
-- mode=hybrid,index=text-only,filter=none,query=quoted phrase,embedder=down
-- mode=hybrid,index=text-only,filter=none,query=identifier,embedder=up
-- mode=hybrid,index=text-only,filter=none,query=identifier,embedder=down
-- mode=hybrid,index=text-only,filter=none,query=unknown identifier,embedder=up
-- mode=hybrid,index=text-only,filter=none,query=unknown identifier,embedder=down
-- mode=hybrid,index=text-only,filter=none,query=punctuation,embedder=up
-- mode=hybrid,index=text-only,filter=none,query=punctuation,embedder=down
+- mode=auto,index=text+vectors,query=words,embedder=up
+- mode=auto,index=text+vectors,query=words,embedder=down
+- mode=auto,index=text+vectors,query=words reversed,embedder=down
+- mode=auto,index=text+vectors,query=any word,embedder=down
+- mode=auto,index=text+vectors,query=quoted phrase,embedder=down
+- mode=auto,index=text+vectors,query=identifier,embedder=up
+- mode=auto,index=text+vectors,query=identifier,embedder=down
+- mode=auto,index=text+vectors,query=unknown identifier,embedder=up
+- mode=auto,index=text+vectors,query=unknown identifier,embedder=down
+- mode=auto,index=text+vectors,query=punctuation,embedder=up
+- mode=auto,index=text+vectors,query=punctuation,embedder=down
+- mode=auto,index=text-only,query=words,embedder=up
+- mode=auto,index=text-only,query=words,embedder=down
+- mode=auto,index=text-only,query=words reversed,embedder=down
+- mode=auto,index=text-only,query=any word,embedder=down
+- mode=auto,index=text-only,query=quoted phrase,embedder=down
+- mode=auto,index=text-only,query=identifier,embedder=up
+- mode=auto,index=text-only,query=identifier,embedder=down
+- mode=auto,index=text-only,query=unknown identifier,embedder=up
+- mode=auto,index=text-only,query=unknown identifier,embedder=down
+- mode=auto,index=text-only,query=punctuation,embedder=up
+- mode=auto,index=text-only,query=punctuation,embedder=down
+- mode=fts,index=text+vectors,query=words,embedder=up
+- mode=fts,index=text+vectors,query=words reversed,embedder=up
+- mode=fts,index=text+vectors,query=any word,embedder=up
+- mode=fts,index=text+vectors,query=quoted phrase,embedder=up
+- mode=fts,index=text+vectors,query=identifier,embedder=up
+- mode=fts,index=text+vectors,query=unknown identifier,embedder=up
+- mode=fts,index=text+vectors,query=punctuation,embedder=up
+- mode=fts,index=text-only,query=words,embedder=up
+- mode=fts,index=text-only,query=words reversed,embedder=up
+- mode=fts,index=text-only,query=any word,embedder=up
+- mode=fts,index=text-only,query=quoted phrase,embedder=up
+- mode=fts,index=text-only,query=identifier,embedder=up
+- mode=fts,index=text-only,query=unknown identifier,embedder=up
+- mode=fts,index=text-only,query=punctuation,embedder=up
+- mode=vector,index=text+vectors,query=words,embedder=up
+- mode=vector,index=text+vectors,query=words,embedder=down
+- mode=vector,index=text-only,query=words,embedder=up
+- mode=vector,index=text-only,query=words,embedder=down
+- mode=hybrid,index=text+vectors,query=words,embedder=up
+- mode=hybrid,index=text+vectors,query=words,embedder=down
+- mode=hybrid,index=text+vectors,query=words reversed,embedder=up
+- mode=hybrid,index=text+vectors,query=any word,embedder=up
+- mode=hybrid,index=text+vectors,query=quoted phrase,embedder=up
+- mode=hybrid,index=text+vectors,query=identifier,embedder=up
+- mode=hybrid,index=text+vectors,query=unknown identifier,embedder=up
+- mode=hybrid,index=text+vectors,query=punctuation,embedder=up
+- mode=hybrid,index=text-only,query=words,embedder=up
+- mode=hybrid,index=text-only,query=words,embedder=down
+- mode=hybrid,index=text-only,query=words reversed,embedder=up
+- mode=hybrid,index=text-only,query=any word,embedder=up
+- mode=hybrid,index=text-only,query=quoted phrase,embedder=up
+- mode=hybrid,index=text-only,query=identifier,embedder=up
+- mode=hybrid,index=text-only,query=unknown identifier,embedder=up
+- mode=hybrid,index=text-only,query=punctuation,embedder=up
 
 ### snapshot an archive
 
@@ -1738,4 +1606,3 @@ Combinations:
 - source=migrating,destination=exists,replace=yes,copy-key=none
 - source=migrating,destination=exists,replace=yes,copy-key=key
 - source=migrating,destination=exists,replace=yes,copy-key=bad-length
-
