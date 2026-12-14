@@ -63,7 +63,7 @@ func cmdUsage(args []string, out, errw io.Writer) int {
 			dims = append(dims, strings.TrimSpace(d))
 		}
 	}
-	st, err := openStore()
+	st, err := openReadOnly("usage", errw)
 	if err != nil {
 		fmt.Fprintf(errw, "open archive: %v\n", err)
 		return 1
@@ -217,7 +217,7 @@ func usageDashboard(args []string, out, errw io.Writer) int {
 		fmt.Fprintf(errw, "usage dashboard: %v\n", err)
 		return 2
 	}
-	st, err := openStore()
+	st, err := openReadOnly("usage dashboard", errw)
 	if err != nil {
 		fmt.Fprintf(errw, "open archive: %v\n", err)
 		return 1

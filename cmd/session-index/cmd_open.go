@@ -136,7 +136,7 @@ func cmdOpen(args []string, out, errw io.Writer) int {
 		fmt.Fprintf(errw, "open: %v\n", err)
 		return 1
 	}
-	st, err := openStore()
+	st, err := openReadOnly("open", errw)
 	if err != nil {
 		fmt.Fprintf(errw, "open archive: %v\n", err)
 		return 1
@@ -163,12 +163,12 @@ func cmdOpen(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, "open: no archived main session matches; --project matches the project name, which is the folder the session ran in with dashes for slashes")
 		return 1
 	}
-	return openRun(ctx, st, sum, cfg.Summarize, sessions, *brief, out, errw)
+	return openRun(ctx, st, addSummarizeUsage, sum, cfg.Summarize, sessions, *brief, out, errw)
 }
 
 // openRun asks sum about each session in turn and prints the answers. It
 // counts each request against summarize.max_items_per_day and stops at the cap.
-func openRun(ctx context.Context, st *store.Store, sum provider.Summarizer, sc provider.SummarizeConfig, sessions []openSession, brief bool, out, errw io.Writer) int {
+func openRun(ctx context.Context, st *store.Store, bump func(context.Context) error, sum provider.Summarizer, sc provider.SummarizeConfig, sessions []openSession, brief bool, out, errw io.Writer) int {
 	system := openSystem
 	if brief {
 		system = briefSystem
@@ -206,7 +206,7 @@ func openRun(ctx context.Context, st *store.Store, sum provider.Summarizer, sc p
 				return 1
 			}
 		}
-		if err := store.AddUsage(ctx, st.DB(), store.UsageSummarize, 1, time.Now()); err != nil {
+		if err := bumpUsage(ctx, st, bump); err != nil {
 			fmt.Fprintf(errw, "open: %v\n", err)
 			return 1
 		}
@@ -234,4 +234,24 @@ func openRun(ctx context.Context, st *store.Store, sum provider.Summarizer, sc p
 		fmt.Fprintln(out, "Written by a model from archived text: check an item with `session-index show ID` before acting on it.")
 	}
 	return code
+}
+
+// addSummarizeUsage counts one summarizer request against the daily cap. It
+// is the one write of `open`, which reads the archive read-only otherwise: it
+// opens the archive for writing for this one update.
+func addSummarizeUsage(ctx context.Context) error {
+	w, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	return store.AddUsage(ctx, w.DB(), store.UsageSummarize, 1, time.Now())
+}
+
+// bumpUsage runs bump, or, with none given, counts on st's own handle.
+func bumpUsage(ctx context.Context, st *store.Store, bump func(context.Context) error) error {
+	if bump != nil {
+		return bump(ctx)
+	}
+	return store.AddUsage(ctx, st.DB(), store.UsageSummarize, 1, time.Now())
 }

@@ -50,7 +50,7 @@ func TestOpenAsksTheModelAboutTheSessionTail(t *testing.T) {
 	for _, brief := range []bool{false, true} {
 		f := &fakeSummarizer{reply: "- finish the zebrafish report\n\n- ask about the budget  "}
 		var out, errw bytes.Buffer
-		if code := openRun(ctx, st, f, provider.SummarizeConfig{}, sessions, brief, &out, &errw); code != 0 {
+		if code := openRun(ctx, st, nil, f, provider.SummarizeConfig{}, sessions, brief, &out, &errw); code != 0 {
 			t.Fatalf("openRun %d %s", code, errw.String())
 		}
 		if len(f.inputs) != 1 || !strings.Contains(f.inputs[0], "[user] Please investigate") || !strings.Contains(f.inputs[0], "[assistant] ") {
@@ -86,10 +86,10 @@ func TestOpenStopsAtTheDailyCap(t *testing.T) {
 	f := &fakeSummarizer{reply: "none"}
 	sc := provider.SummarizeConfig{MaxItemsPerDay: 1}
 	var out, errw bytes.Buffer
-	if code := openRun(ctx, st, f, sc, sessions, false, &out, &errw); code != 0 {
+	if code := openRun(ctx, st, nil, f, sc, sessions, false, &out, &errw); code != 0 {
 		t.Fatalf("first run %d %s", code, errw.String())
 	}
-	if code := openRun(ctx, st, f, sc, sessions, false, &out, &errw); code != 1 || !strings.Contains(errw.String(), "daily summarizer cap") {
+	if code := openRun(ctx, st, nil, f, sc, sessions, false, &out, &errw); code != 1 || !strings.Contains(errw.String(), "daily summarizer cap") {
 		t.Fatalf("second run %d %s", code, errw.String())
 	}
 	if len(f.inputs) != 1 {

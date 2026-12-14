@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -200,33 +199,10 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	return 0
 }
 
-// afterSearchOpenFailed is a test seam in openSearchStore.
-var afterSearchOpenFailed func()
-
-// openSearchStore opens the own archive read-only. Only an archive that
-// predates the profile columns is opened for writing, once, to migrate it.
+// openSearchStore opens the own archive read-only (see openReadOnly): search
+// never creates, migrates or writes the archive.
 func openSearchStore(errw io.Writer) (*store.Store, error) {
-	st, err := store.OpenReadOnly(dbPath())
-	if err != nil {
-		if afterSearchOpenFailed != nil {
-			afterSearchOpenFailed()
-		}
-		if _, serr := os.Stat(dbPath()); serr != nil {
-			return openStore() // no archive yet: create an empty one as before
-		}
-		// Another process may have created it between the open and the check.
-		if st, err = store.OpenReadOnly(dbPath()); err != nil {
-			return nil, err
-		}
-	}
-	f, _ := store.HasColumn(st.DB(), "files", "profile")
-	s, _ := store.HasColumn(st.DB(), "sessions", "profile")
-	if f && s {
-		return st, nil
-	}
-	st.Close()
-	fmt.Fprintln(errw, "search: migrating the archive to add profile columns (one time)")
-	return openStore()
+	return openReadOnly("search", errw)
 }
 
 type shownMsg struct {
@@ -266,7 +242,7 @@ func cmdShow(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, "show: exactly one SESSION_ID is required")
 		return 2
 	}
-	st, err := openStore()
+	st, err := openReadOnly("show", errw)
 	if err != nil {
 		fmt.Fprintf(errw, "open archive: %v\n", err)
 		return 1

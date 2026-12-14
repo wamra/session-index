@@ -147,6 +147,49 @@ func openStore() (*store.Store, error) {
 	return openStoreWith(dbPath(), true, noteWriter)
 }
 
+// errNoArchive is returned by openReadOnly when there is no archive file: a
+// read never creates one.
+type errNoArchive struct{ path string }
+
+func (e errNoArchive) Error() string {
+	return fmt.Sprintf("no archive at %s yet; the first ingest creates it (run `session-index backfill`, or let the hooks archive a session)", e.path)
+}
+
+// openReadOnly opens the archive for a command that only reads it. It never
+// creates, migrates or writes anything (store.OpenReadOnly: mode=ro,
+// query_only; an encrypted archive is opened with its key, and a wrong key
+// leaves the files alone). An archive that predates the current schema is
+// refused with the command that upgrades it; a vec0 chunk_vec or full-text
+// indexes awaiting a rebuild are read as they are, with a note on notes.
+func openReadOnly(cmd string, notes io.Writer) (*store.Store, error) {
+	p := dbPath()
+	if _, err := os.Stat(p); err != nil {
+		if os.IsNotExist(err) {
+			return nil, errNoArchive{p}
+		}
+		return nil, err
+	}
+	st, err := store.OpenReadOnly(p)
+	if err != nil {
+		return nil, err
+	}
+	u, err := store.PendingUpgrade(context.Background(), st.DB())
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	if len(u.Missing) > 0 {
+		st.Close()
+		return nil, fmt.Errorf("the archive %s was written by an older version and lacks %s; %s only reads it, so run a writing command once to upgrade it (session-index sweep)", p, strings.Join(u.Missing, ", "), cmd)
+	}
+	if notes != nil {
+		for _, n := range u.Notes {
+			fmt.Fprintf(notes, "%s: note: %s; run session-index sweep (or embed) to upgrade\n", cmd, n)
+		}
+	}
+	return st, nil
+}
+
 // deferVecConvert leaves the one-time conversion of a vec0 chunk_vec and the
 // one-time FTS rebuild to a later open (see store.Opts.DeferVecConvert and
 // DeferFTSRebuild). Hook ingest sets it: hooks are killed after 10 s, and the

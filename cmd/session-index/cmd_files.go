@@ -72,7 +72,7 @@ func cmdFiles(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, "files: exactly one SUBSTRING is required")
 		return 2
 	}
-	st, err := openStore()
+	st, err := openReadOnly("files", errw)
 	if err != nil {
 		fmt.Fprintf(errw, "open archive: %v\n", err)
 		return 1

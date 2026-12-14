@@ -107,7 +107,7 @@ func cmdStats(args []string, out, errw io.Writer) int {
 	if _, err := parseInterspersed(fs, args); err != nil {
 		return 2
 	}
-	st, err := openStore()
+	st, err := openReadOnly("stats", errw)
 	if err != nil {
 		fmt.Fprintf(errw, "open archive: %v\n", err)
 		return 1
@@ -121,7 +121,17 @@ func cmdStats(args []string, out, errw io.Writer) int {
 		fmt.Fprintf(out, "WARNING: %s also exists but is not used; the archive in use is %s (move or merge it yourself; nothing is renamed automatically)\n", other, filepath.Base(st.Path()))
 	}
 	for _, t := range []string{"files", "records", "messages", "chunks", "chunk_vec", "chunk_fts", "tool_fts", "sessions", "assets", "file_changes", "tool_outputs", "summaries"} {
-		v, err := scalar(ctx, db, `SELECT count(*) FROM `+t)
+		var v string
+		var err error
+		if l, lerr := store.ChunkVecLayout(ctx, db); t == "chunk_vec" && lerr == nil && l == store.VecLegacy {
+			// the vec0 table of an earlier version refuses count(*): count its rows
+			// through the shadow tables, as the vector search reads them
+			n := 0
+			err = store.ScanVectors(ctx, db, store.VecFilter{}, func(*store.VecRow) error { n++; return nil })
+			v = fmt.Sprint(n)
+		} else {
+			v, err = scalar(ctx, db, `SELECT count(*) FROM `+t)
+		}
 		if err != nil {
 			fmt.Fprintf(errw, "stats: %s: %v\n", t, err)
 			return 1

@@ -24,7 +24,7 @@ func cmdRestore(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, "restore: exactly one of --to DIR or --in-place is required")
 		return 2
 	}
-	st, err := openStore()
+	st, err := openReadOnly("restore", errw)
 	if err != nil {
 		fmt.Fprintf(errw, "open archive: %v\n", err)
 		return 1
