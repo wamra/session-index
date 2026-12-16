@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/wamra/session-index/internal/config"
+	"github.com/wamra/session-index/internal/keys"
 )
 
 // Earlier copies of the replica, for rolling back. With publish.keep_daily or
@@ -19,8 +21,10 @@ import (
 // published) with its manifest beside it as archive-YYYYMMDD.json, then
 // removes the copies the retention no longer covers. A day keeps one copy:
 // the last one replaced that day. Each copy is a whole encrypted archive that
-// opens with the folder's archive.key. Between the move and the new replica
-// taking its place a peer finds no archive.db and skips this machine once.
+// opens with the archive.key beside it, a copy of the folder's. A reader whose
+// peer's replica fails its manifest check reads the newest copy that passes
+// its own (keptCopyFor), which also covers the moment between the move and
+// the new replica taking its place.
 const backupsDir = "backups"
 
 var backupRe = regexp.MustCompile(`^archive-(\d{8})\.db$`)
@@ -65,6 +69,14 @@ func keepReplaced(d string) (kept bool, why string, err error) {
 	if err := os.MkdirAll(bd, 0o700); err != nil {
 		return false, "", err
 	}
+	// The key beside the copies, so each one opens where it lies.
+	if kb, err := os.ReadFile(filepath.Join(d, keys.FileName)); err != nil {
+		return false, "", err
+	} else if old, _ := os.ReadFile(filepath.Join(bd, keys.FileName)); !bytes.Equal(old, kb) {
+		if err := writeFileAtomic(filepath.Join(bd, keys.FileName), kb, 0o600); err != nil {
+			return false, "", err
+		}
+	}
 	dst := filepath.Join(bd, "archive-"+ts.UTC().Format("20060102")+".db")
 	// The day's earlier manifest goes away first, so a stop between the steps
 	// never leaves a copy beside a manifest that describes another one.
@@ -77,6 +89,32 @@ func keepReplaced(d string) (kept bool, why string, err error) {
 		return false, "", err
 	}
 	return true, "", writeFileAtomic(backupManifestPath(dst), append(b, '\n'), 0o600)
+}
+
+// keptCopyFor returns the newest kept copy of the replica at path that
+// matches its own manifest and was written with the key beside it, and the
+// day it was published.
+func keptCopyFor(replica string) (path, day string, ok bool) {
+	if filepath.Base(replica) != replicaName {
+		return "", "", false
+	}
+	d := filepath.Dir(replica)
+	id, err := keys.ID(filepath.Join(d, backupsDir, keys.FileName))
+	if err != nil {
+		return "", "", false
+	}
+	days := listBackups(d)
+	for i := len(days) - 1; i >= 0; i-- {
+		p := filepath.Join(d, backupsDir, "archive-"+days[i]+".db")
+		m, has := readBackupManifest(p)
+		if !has || m.KeyID != id {
+			continue
+		}
+		if good, _ := matchesManifest(p, m); good {
+			return p, days[i][:4] + "-" + days[i][4:6] + "-" + days[i][6:], true
+		}
+	}
+	return "", "", false
 }
 
 // listBackups returns the days (YYYYMMDD) that have a backup, oldest first.

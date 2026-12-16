@@ -498,12 +498,19 @@ func checkPeer(p paths.Peer) (name string, ok bool, why string) {
 	if m.Machine != "" {
 		name = m.Machine
 	}
-	fi, err := os.Stat(p.Path)
+	ok, why = matchesManifest(p.Path, m)
+	return name, ok, why
+}
+
+// matchesManifest reports whether the file at path has the size and SHA-256
+// its manifest m gives.
+func matchesManifest(path string, m manifest) (ok bool, why string) {
+	fi, err := os.Stat(path)
 	if err != nil {
-		return name, false, err.Error()
+		return false, err.Error()
 	}
 	if fi.Size() != m.Size {
-		return name, false, fmt.Sprintf("size %d does not match its manifest (%d): still syncing?", fi.Size(), m.Size)
+		return false, fmt.Sprintf("size %d does not match its manifest (%d): still syncing?", fi.Size(), m.Size)
 	}
 	cache := map[string]verifiedEntry{}
 	vp := verifiedPath()
@@ -512,34 +519,40 @@ func checkPeer(p paths.Peer) (name string, ok bool, why string) {
 			json.Unmarshal(b, &cache)
 		}
 	}
-	e, hit := cache[p.Path]
+	e, hit := cache[path]
 	if hit && e.Size == fi.Size() && e.MTime == fi.ModTime().UnixNano() && e.SHA256 == m.SHA256 {
-		return name, true, ""
+		return true, ""
 	}
-	sum, err := fileSHA256(p.Path)
+	sum, err := fileSHA256(path)
 	if err != nil {
-		return name, false, err.Error()
+		return false, err.Error()
 	}
 	if sum != m.SHA256 {
-		return name, false, "content does not match its manifest: still syncing?"
+		return false, "content does not match its manifest: still syncing?"
 	}
 	if vp != "" {
-		cache[p.Path] = verifiedEntry{fi.Size(), fi.ModTime().UnixNano(), sum}
+		cache[path] = verifiedEntry{fi.Size(), fi.ModTime().UnixNano(), sum}
 		if b, err := json.MarshalIndent(cache, "", "  "); err == nil {
 			os.MkdirAll(filepath.Dir(vp), 0o700)
 			writeFileAtomic(vp, append(b, '\n'), 0o600)
 		}
 	}
-	return name, true, ""
+	return true, ""
 }
 
 // usablePeers keeps the peers that can be read, named by their manifest, and
-// notes the others on errw.
+// notes the others on errw. A replica that cannot be read is replaced by the
+// newest kept copy of it that can, when its machine keeps any.
 func usablePeers(peers []paths.Peer, label string, errw io.Writer) []paths.Peer {
 	var out []paths.Peer
 	for _, p := range peers {
 		name, ok, why := checkPeer(p)
 		if !ok {
+			if copyPath, day, found := keptCopyFor(p.Path); found {
+				fmt.Fprintf(errw, "%s: peer %s (%s): %s; reading its copy of %s instead (%s)\n", label, name, p.Path, why, day, copyPath)
+				out = append(out, paths.Peer{Name: name, Path: copyPath})
+				continue
+			}
 			fmt.Fprintf(errw, "%s: skipping peer %s (%s): %s\n", label, name, p.Path, why)
 			continue
 		}

@@ -72,7 +72,7 @@ func TestPublishKeepsDailyAndWeeklyBackups(t *testing.T) {
 	publishAt(t, "2026-03-02 12:00")
 	firstKept, _ := os.ReadFile(filepath.Join(pub, backupsDir, "archive-20260302.json"))
 	publishAt(t, "2026-03-02 18:00")
-	want := []string{"archive-20260302.db", "archive-20260302.json"}
+	want := []string{"archive-20260302.db", "archive-20260302.json", "archive.key"}
 	if n := backupNames(t, pub); strings.Join(n, ",") != strings.Join(want, ",") {
 		t.Fatalf("same day: %v", n)
 	}
@@ -97,7 +97,7 @@ func TestPublishKeepsDailyAndWeeklyBackups(t *testing.T) {
 		publishAt(t, d)
 	}
 	// keep_daily 2: 03-11, 03-10. keep_weekly 2: newest of week 11 (03-11) and of week 10 (03-04).
-	want = []string{"archive-20260304.db", "archive-20260304.json", "archive-20260310.db", "archive-20260310.json", "archive-20260311.db", "archive-20260311.json"}
+	want = []string{"archive-20260304.db", "archive-20260304.json", "archive-20260310.db", "archive-20260310.json", "archive-20260311.db", "archive-20260311.json", "archive.key"}
 	if n := backupNames(t, pub); strings.Join(n, ",") != strings.Join(want, ",") {
 		t.Fatalf("retention kept %v, want %v", n, want)
 	}
@@ -135,10 +135,10 @@ func TestPublishKeepsDailyAndWeeklyBackups(t *testing.T) {
 	if code, out, e := runCLI(t, "sweep"); code != 0 {
 		t.Fatalf("sweep into a backup used as the archive: %d %q %q", code, out, e)
 	}
-	// And another machine searches it as a peer.
+	// And another machine searches a kept copy where it lies, as a peer.
 	t.Setenv("SESSION_INDEX_DB", filepath.Join(t.TempDir(), "other", "archive.db"))
 	t.Setenv("SESSION_INDEX_ROOT", t.TempDir())
-	t.Setenv("SESSION_INDEX_PEERS", copyDB)
+	t.Setenv("SESSION_INDEX_PEERS", filepath.Join(pub, backupsDir, "archive-20260310.db"))
 	if code, out, e := runCLI(t, "search", "zebrafish", "--mode", "fts", "--json"); code != 0 || !strings.Contains(out, tsid) {
 		t.Fatalf("search a backup as a peer: %d %q %q", code, out, e)
 	}
@@ -179,9 +179,66 @@ func TestPublishBackupSkipsADamagedReplicaAndForeignFiles(t *testing.T) {
 		t.Fatalf("status after a kept backup: %q", out)
 	}
 	publishAt(t, "2026-03-05 09:00")
-	want := []string{"archive-2026.db", "archive-20260304.db", "archive-20260304.json", "notes.txt"}
+	want := []string{"archive-2026.db", "archive-20260304.db", "archive-20260304.json", "archive.key", "notes.txt"}
 	if n := backupNames(t, pub); strings.Join(n, ",") != strings.Join(want, ",") {
 		t.Fatalf("kept %v, want %v", n, want)
+	}
+}
+
+// A reader whose peer's replica fails its manifest check (still syncing,
+// damaged, or between the two renames of a publish) reads the newest kept
+// copy that passes its own, and says which one.
+func TestPeerFallsBackToTheNewestKeptCopy(t *testing.T) {
+	pub, cfgPath := publishSetup(t)
+	writeCfgFile(t, cfgPath, `{"paths": {"publish": "`+filepath.ToSlash(pub)+`"}, "publish": {"keep_daily": 2}}`)
+	withStdin(t, "correct horse battery\n")
+	if code, _, e := runCLI(t, "publish", "init"); code != 0 {
+		t.Fatalf("init %s", e)
+	}
+	publishAt(t, "2026-03-02 09:00")
+	publishAt(t, "2026-03-03 09:00")
+	publishAt(t, "2026-03-04 09:00")
+	if n := backupNames(t, pub); strings.Join(n, ",") != "archive-20260302.db,archive-20260302.json,archive-20260303.db,archive-20260303.json,archive.key" {
+		t.Fatalf("kept %v", n)
+	}
+	damage := func(p string) {
+		t.Helper()
+		f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Write([]byte("x"))
+		f.Close()
+	}
+	replica := filepath.Join(pub, "archive.db")
+	t.Setenv("SESSION_INDEX_DB", filepath.Join(t.TempDir(), "other", "archive.db"))
+	t.Setenv("SESSION_INDEX_ROOT", t.TempDir())
+	t.Setenv("SESSION_INDEX_PEERS", replica)
+	search := func() (int, string, string) { return runCLI(t, "search", "zebrafish", "--mode", "fts", "--json") }
+
+	// A good replica is read itself: no note.
+	if code, out, e := search(); code != 0 || !strings.Contains(out, tsid) || strings.Contains(e, "copy of") {
+		t.Fatalf("good replica: %d %q %q", code, out, e)
+	}
+	damage(replica)
+	code, out, e := search()
+	if code != 0 || !strings.Contains(out, tsid) || !strings.Contains(e, "still syncing") || !strings.Contains(e, "reading its copy of 2026-03-03 instead") {
+		t.Fatalf("damaged replica: %d %q %q", code, out, e)
+	}
+	// A kept copy is checked like the replica: a damaged one is passed over.
+	damage(filepath.Join(pub, backupsDir, "archive-20260303.db"))
+	if code, out, e := search(); code != 0 || !strings.Contains(out, tsid) || !strings.Contains(e, "reading its copy of 2026-03-02 instead") {
+		t.Fatalf("damaged newest copy: %d %q %q", code, out, e)
+	}
+	// The replica is away for a moment while a publish swaps it.
+	os.Remove(replica)
+	if code, out, e := search(); code != 0 || !strings.Contains(out, tsid) || !strings.Contains(e, "reading its copy of 2026-03-02 instead") {
+		t.Fatalf("missing replica: %d %q %q", code, out, e)
+	}
+	// A copy without its manifest is not trusted; with none left the peer is skipped as before.
+	os.Remove(filepath.Join(pub, backupsDir, "archive-20260302.json"))
+	if code, out, e := search(); code != 1 || strings.Contains(out, tsid) || !strings.Contains(e, "skipping peer") || strings.Contains(e, "copy of") {
+		t.Fatalf("no usable copy: %d %q %q", code, out, e)
 	}
 }
 
