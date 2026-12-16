@@ -49,6 +49,8 @@ type publishState struct {
 	LastPublish  time.Time `json:"last_publish"`
 	LastSize     int64     `json:"last_size,omitempty"`
 	LastError    string    `json:"last_error,omitempty"`
+	// Why the replica the last publish replaced was not kept as a backup.
+	BackupSkipped string `json:"backup_skipped,omitempty"`
 }
 
 // Seams for tests.
@@ -264,13 +266,13 @@ func publishNow(cfg config.Config, d string, out, errw io.Writer) int {
 	}
 	defer lk.Release()
 	start := nowFn()
-	res, err := publishOnce(cfg, d, errw)
+	res, skipped, err := publishOnce(cfg, d, errw)
 	updatePublishState(func(s *publishState) {
 		if err != nil {
 			s.LastError = err.Error()
 			return
 		}
-		s.LastPublish, s.LastSize, s.LastError = start, res.Size, ""
+		s.LastPublish, s.LastSize, s.LastError, s.BackupSkipped = start, res.Size, "", skipped
 	})
 	if err != nil {
 		fmt.Fprintf(errw, "publish: %v\n", err)
@@ -280,58 +282,60 @@ func publishNow(cfg config.Config, d string, out, errw io.Writer) int {
 	return 0
 }
 
-func publishOnce(cfg config.Config, d string, errw io.Writer) (store.SnapshotResult, error) {
-	var res store.SnapshotResult
+func publishOnce(cfg config.Config, d string, errw io.Writer) (res store.SnapshotResult, skipped string, err error) {
 	kf := filepath.Join(d, keys.FileName)
 	id, err := keys.ID(kf)
 	if errors.Is(err, keys.ErrNoKeyFile) {
-		return res, fmt.Errorf("%s has no key: run `session-index publish init` first", d)
+		return res, skipped, fmt.Errorf("%s has no key: run `session-index publish init` first", d)
 	} else if err != nil {
-		return res, err
+		return res, skipped, err
 	}
 	key, err := keys.Load(id)
 	if errors.Is(err, keys.ErrLocked) {
-		return res, fmt.Errorf("the replica key %s is locked on this machine: run `session-index publish init` (it asks for the passphrase)", shortID(id))
+		return res, skipped, fmt.Errorf("the replica key %s is locked on this machine: run `session-index publish init` (it asks for the passphrase)", shortID(id))
 	} else if err != nil {
-		return res, err
+		return res, skipped, err
 	}
 	next := filepath.Join(d, "archive.next.db")
 	res, err = store.Snapshot(context.Background(), dbPath(), next, store.SnapshotOpts{Key: key, Replace: true})
 	if err != nil {
-		return res, err
+		return res, skipped, err
 	}
 	sum, err := fileSHA256(next)
 	if err != nil {
 		os.Remove(next)
-		return res, err
+		return res, skipped, err
 	}
 	cur := filepath.Join(d, replicaName)
 	if backupsOn(cfg.Publish) {
 		// A backup that cannot be kept never stops the publish: peers still
 		// get the new replica, and the reason is reported.
 		if kept, why, err := keepReplaced(d); err != nil {
-			fmt.Fprintf(errw, "publish: the replaced replica was not kept as a backup: %v\n", err)
-		} else if !kept && why != "" {
-			fmt.Fprintf(errw, "publish: the replaced replica was not kept as a backup: %s\n", why)
+			skipped = err.Error()
+		} else if !kept {
+			skipped = why
+		}
+		if skipped != "" {
+			fmt.Fprintf(errw, "publish: the replaced replica was not kept as a backup: %s\n", skipped)
 		}
 	}
 	if err := os.Rename(next, cur); err != nil {
-		return res, err
+		return res, skipped, err
 	}
 	own, _ := ownProfile()
 	m := manifest{Format: manifestFmt, Machine: own, Published: nowFn().UTC().Format(time.RFC3339), Size: res.Size, SHA256: sum, KeyID: id,
 		Tables: map[string]int64{"records": res.Tables["records"], "sessions": res.Tables["sessions"]}}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
-		return res, err
+		return res, skipped, err
 	}
 	if err := writeFileAtomic(filepath.Join(d, manifestName), append(b, '\n'), 0o600); err != nil {
-		return res, err
+		return res, skipped, err
 	}
 	if backupsOn(cfg.Publish) {
 		pruneBackups(d, cfg.Publish, errw)
 	}
-	return res, nil
+	return res, skipped, nil
 }
 
 func fileSHA256(p string) (string, error) {
@@ -442,6 +446,9 @@ func doctorPublish(cfg config.Config, out io.Writer) {
 	}
 	if s.LastError != "" {
 		fmt.Fprintf(out, "publish: WARNING last attempt failed: %s\n", s.LastError)
+	}
+	if s.BackupSkipped != "" {
+		fmt.Fprintf(out, "publish: WARNING the replica replaced by the last publish was not kept as a backup: %s\n", s.BackupSkipped)
 	}
 	doctorBackups(cfg, d, out)
 	if lk, err := filelock.Try(filepath.Join(filepath.Dir(dbPath()), "publish-wait.lock")); err != nil {

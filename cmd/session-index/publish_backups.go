@@ -19,7 +19,8 @@ import (
 // published) with its manifest beside it as archive-YYYYMMDD.json, then
 // removes the copies the retention no longer covers. A day keeps one copy:
 // the last one replaced that day. Each copy is a whole encrypted archive that
-// opens with the folder's archive.key.
+// opens with the folder's archive.key. Between the move and the new replica
+// taking its place a peer finds no archive.db and skips this machine once.
 const backupsDir = "backups"
 
 var backupRe = regexp.MustCompile(`^archive-(\d{8})\.db$`)
@@ -65,8 +66,8 @@ func keepReplaced(d string) (kept bool, why string, err error) {
 		return false, "", err
 	}
 	dst := filepath.Join(bd, "archive-"+ts.UTC().Format("20060102")+".db")
-	// The manifest goes away first: a backup without one is not counted or
-	// trusted, so a stop between the two steps leaves nothing half described.
+	// The day's earlier manifest goes away first, so a stop between the steps
+	// never leaves a copy beside a manifest that describes another one.
 	os.Remove(backupManifestPath(dst))
 	if err := os.Rename(cur, dst); err != nil {
 		return false, "", err

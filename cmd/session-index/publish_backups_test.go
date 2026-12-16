@@ -123,9 +123,24 @@ func TestPublishKeepsDailyAndWeeklyBackups(t *testing.T) {
 		}
 		os.WriteFile(filepath.Join(restored, dst), b, 0o600)
 	}
-	t.Setenv("SESSION_INDEX_DB", filepath.Join(restored, "archive.db"))
+	copyDB := filepath.Join(restored, "archive.db")
+	t.Setenv("SESSION_INDEX_DB", copyDB)
 	if code, out, e := runCLI(t, "restore", tsid, "--to", t.TempDir()); code != 0 {
 		t.Fatalf("restore from a backup: %d %q %q", code, out, e)
+	}
+	// The copy also serves as the archive itself: it is searched and written.
+	if code, out, e := runCLI(t, "search", "zebrafish", "--mode", "fts", "--json"); code != 0 || !strings.Contains(out, tsid) {
+		t.Fatalf("search a backup as the archive: %d %q %q", code, out, e)
+	}
+	if code, out, e := runCLI(t, "sweep"); code != 0 {
+		t.Fatalf("sweep into a backup used as the archive: %d %q %q", code, out, e)
+	}
+	// And another machine searches it as a peer.
+	t.Setenv("SESSION_INDEX_DB", filepath.Join(t.TempDir(), "other", "archive.db"))
+	t.Setenv("SESSION_INDEX_ROOT", t.TempDir())
+	t.Setenv("SESSION_INDEX_PEERS", copyDB)
+	if code, out, e := runCLI(t, "search", "zebrafish", "--mode", "fts", "--json"); code != 0 || !strings.Contains(out, tsid) {
+		t.Fatalf("search a backup as a peer: %d %q %q", code, out, e)
 	}
 }
 
@@ -155,7 +170,14 @@ func TestPublishBackupSkipsADamagedReplicaAndForeignFiles(t *testing.T) {
 	if code != 0 || !strings.Contains(e, "not kept as a backup") {
 		t.Fatalf("publish over a damaged replica: %d %q", code, e)
 	}
+	// The waiter's output goes to a log nobody reads, so status says it too, until a publish keeps its copy.
+	if _, out, _ := runCLI(t, "publish", "status"); !strings.Contains(out, "publish: WARNING the replica replaced by the last publish was not kept as a backup: its size") {
+		t.Fatalf("status after a skipped backup: %q", out)
+	}
 	publishAt(t, "2026-03-04 09:00")
+	if _, out, _ := runCLI(t, "publish", "status"); strings.Contains(out, "not kept as a backup") {
+		t.Fatalf("status after a kept backup: %q", out)
+	}
 	publishAt(t, "2026-03-05 09:00")
 	want := []string{"archive-2026.db", "archive-20260304.db", "archive-20260304.json", "notes.txt"}
 	if n := backupNames(t, pub); strings.Join(n, ",") != strings.Join(want, ",") {
