@@ -27,6 +27,8 @@ var settable = map[string]func(string) (any, error){
 	"publish.enabled":      setBool,
 	"publish.idle_minutes": setInt,
 	"publish.max_hours":    setInt,
+	"publish.keep_daily":   setInt,
+	"publish.keep_weekly":  setInt,
 	"embed.model":          setString,
 	"summarize.model":      setString,
 	"summarize.enabled":    setBool,

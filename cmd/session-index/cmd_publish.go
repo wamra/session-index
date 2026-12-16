@@ -264,7 +264,7 @@ func publishNow(cfg config.Config, d string, out, errw io.Writer) int {
 	}
 	defer lk.Release()
 	start := nowFn()
-	res, err := publishOnce(cfg, d)
+	res, err := publishOnce(cfg, d, errw)
 	updatePublishState(func(s *publishState) {
 		if err != nil {
 			s.LastError = err.Error()
@@ -280,7 +280,7 @@ func publishNow(cfg config.Config, d string, out, errw io.Writer) int {
 	return 0
 }
 
-func publishOnce(cfg config.Config, d string) (store.SnapshotResult, error) {
+func publishOnce(cfg config.Config, d string, errw io.Writer) (store.SnapshotResult, error) {
 	var res store.SnapshotResult
 	kf := filepath.Join(d, keys.FileName)
 	id, err := keys.ID(kf)
@@ -306,6 +306,15 @@ func publishOnce(cfg config.Config, d string) (store.SnapshotResult, error) {
 		return res, err
 	}
 	cur := filepath.Join(d, replicaName)
+	if backupsOn(cfg.Publish) {
+		// A backup that cannot be kept never stops the publish: peers still
+		// get the new replica, and the reason is reported.
+		if kept, why, err := keepReplaced(d); err != nil {
+			fmt.Fprintf(errw, "publish: the replaced replica was not kept as a backup: %v\n", err)
+		} else if !kept && why != "" {
+			fmt.Fprintf(errw, "publish: the replaced replica was not kept as a backup: %s\n", why)
+		}
+	}
 	if err := os.Rename(next, cur); err != nil {
 		return res, err
 	}
@@ -316,7 +325,13 @@ func publishOnce(cfg config.Config, d string) (store.SnapshotResult, error) {
 	if err != nil {
 		return res, err
 	}
-	return res, writeFileAtomic(filepath.Join(d, manifestName), append(b, '\n'), 0o600)
+	if err := writeFileAtomic(filepath.Join(d, manifestName), append(b, '\n'), 0o600); err != nil {
+		return res, err
+	}
+	if backupsOn(cfg.Publish) {
+		pruneBackups(d, cfg.Publish, errw)
+	}
+	return res, nil
 }
 
 func fileSHA256(p string) (string, error) {
@@ -428,6 +443,7 @@ func doctorPublish(cfg config.Config, out io.Writer) {
 	if s.LastError != "" {
 		fmt.Fprintf(out, "publish: WARNING last attempt failed: %s\n", s.LastError)
 	}
+	doctorBackups(cfg, d, out)
 	if lk, err := filelock.Try(filepath.Join(filepath.Dir(dbPath()), "publish-wait.lock")); err != nil {
 		fmt.Fprintln(out, "publish: a waiter is running")
 	} else {

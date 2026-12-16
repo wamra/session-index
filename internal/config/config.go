@@ -61,6 +61,8 @@ type PublishConfig struct {
 	Enabled     bool `json:"enabled,omitempty"`
 	IdleMinutes int  `json:"idle_minutes,omitempty"` // publish after this long without activity (default 30)
 	MaxHours    int  `json:"max_hours,omitempty"`    // publish at least this often while active (default 24)
+	KeepDaily   int  `json:"keep_daily,omitempty"`   // earlier copies to keep, one per day, in the replica's backups folder (default 0: none)
+	KeepWeekly  int  `json:"keep_weekly,omitempty"`  // and one per week for this many weeks (default 0: none)
 }
 
 // IngestConfig holds the ingest knobs that change no stored data.
@@ -256,7 +258,8 @@ func (c Config) Validate() error {
 		v   int
 	}{{"search.default_k", c.Search.DefaultK}, {"search.rrf_k", c.Search.RRFK}, {"search.embed_timeout_ms", c.Search.EmbedTimeoutMS},
 		{"search.max_terms", c.Search.MaxTerms}, {"ingest.backoff_seconds", c.Ingest.BackoffSeconds},
-		{"publish.idle_minutes", c.Publish.IdleMinutes}, {"publish.max_hours", c.Publish.MaxHours}} {
+		{"publish.idle_minutes", c.Publish.IdleMinutes}, {"publish.max_hours", c.Publish.MaxHours},
+		{"publish.keep_daily", c.Publish.KeepDaily}, {"publish.keep_weekly", c.Publish.KeepWeekly}} {
 		if n.v < 0 {
 			return fmt.Errorf("%s must be positive, got %d", n.key, n.v)
 		}
