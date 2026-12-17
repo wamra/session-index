@@ -49,6 +49,8 @@ type publishState struct {
 	LastPublish  time.Time `json:"last_publish"`
 	LastSize     int64     `json:"last_size,omitempty"`
 	LastError    string    `json:"last_error,omitempty"`
+	// Why the replica the last publish replaced was not kept as a backup.
+	BackupSkipped string `json:"backup_skipped,omitempty"`
 }
 
 // Seams for tests.
@@ -264,13 +266,13 @@ func publishNow(cfg config.Config, d string, out, errw io.Writer) int {
 	}
 	defer lk.Release()
 	start := nowFn()
-	res, err := publishOnce(cfg, d)
+	res, skipped, err := publishOnce(cfg, d, errw)
 	updatePublishState(func(s *publishState) {
 		if err != nil {
 			s.LastError = err.Error()
 			return
 		}
-		s.LastPublish, s.LastSize, s.LastError = start, res.Size, ""
+		s.LastPublish, s.LastSize, s.LastError, s.BackupSkipped = start, res.Size, "", skipped
 	})
 	if err != nil {
 		fmt.Fprintf(errw, "publish: %v\n", err)
@@ -280,43 +282,60 @@ func publishNow(cfg config.Config, d string, out, errw io.Writer) int {
 	return 0
 }
 
-func publishOnce(cfg config.Config, d string) (store.SnapshotResult, error) {
-	var res store.SnapshotResult
+func publishOnce(cfg config.Config, d string, errw io.Writer) (res store.SnapshotResult, skipped string, err error) {
 	kf := filepath.Join(d, keys.FileName)
 	id, err := keys.ID(kf)
 	if errors.Is(err, keys.ErrNoKeyFile) {
-		return res, fmt.Errorf("%s has no key: run `session-index publish init` first", d)
+		return res, skipped, fmt.Errorf("%s has no key: run `session-index publish init` first", d)
 	} else if err != nil {
-		return res, err
+		return res, skipped, err
 	}
 	key, err := keys.Load(id)
 	if errors.Is(err, keys.ErrLocked) {
-		return res, fmt.Errorf("the replica key %s is locked on this machine: run `session-index publish init` (it asks for the passphrase)", shortID(id))
+		return res, skipped, fmt.Errorf("the replica key %s is locked on this machine: run `session-index publish init` (it asks for the passphrase)", shortID(id))
 	} else if err != nil {
-		return res, err
+		return res, skipped, err
 	}
 	next := filepath.Join(d, "archive.next.db")
 	res, err = store.Snapshot(context.Background(), dbPath(), next, store.SnapshotOpts{Key: key, Replace: true})
 	if err != nil {
-		return res, err
+		return res, skipped, err
 	}
 	sum, err := fileSHA256(next)
 	if err != nil {
 		os.Remove(next)
-		return res, err
+		return res, skipped, err
 	}
 	cur := filepath.Join(d, replicaName)
+	if backupsOn(cfg.Publish) {
+		// A backup that cannot be kept never stops the publish: peers still
+		// get the new replica, and the reason is reported.
+		if kept, why, err := keepReplaced(d); err != nil {
+			skipped = err.Error()
+		} else if !kept {
+			skipped = why
+		}
+		if skipped != "" {
+			fmt.Fprintf(errw, "publish: the replaced replica was not kept as a backup: %s\n", skipped)
+		}
+	}
 	if err := os.Rename(next, cur); err != nil {
-		return res, err
+		return res, skipped, err
 	}
 	own, _ := ownProfile()
 	m := manifest{Format: manifestFmt, Machine: own, Published: nowFn().UTC().Format(time.RFC3339), Size: res.Size, SHA256: sum, KeyID: id,
 		Tables: map[string]int64{"records": res.Tables["records"], "sessions": res.Tables["sessions"]}}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
-		return res, err
+		return res, skipped, err
 	}
-	return res, writeFileAtomic(filepath.Join(d, manifestName), append(b, '\n'), 0o600)
+	if err := writeFileAtomic(filepath.Join(d, manifestName), append(b, '\n'), 0o600); err != nil {
+		return res, skipped, err
+	}
+	if backupsOn(cfg.Publish) {
+		pruneBackups(d, cfg.Publish, errw)
+	}
+	return res, skipped, nil
 }
 
 func fileSHA256(p string) (string, error) {
@@ -428,6 +447,10 @@ func doctorPublish(cfg config.Config, out io.Writer) {
 	if s.LastError != "" {
 		fmt.Fprintf(out, "publish: WARNING last attempt failed: %s\n", s.LastError)
 	}
+	if s.BackupSkipped != "" {
+		fmt.Fprintf(out, "publish: WARNING the replica replaced by the last publish was not kept as a backup: %s\n", s.BackupSkipped)
+	}
+	doctorBackups(cfg, d, out)
 	if lk, err := filelock.Try(filepath.Join(filepath.Dir(dbPath()), "publish-wait.lock")); err != nil {
 		fmt.Fprintln(out, "publish: a waiter is running")
 	} else {
@@ -475,12 +498,19 @@ func checkPeer(p paths.Peer) (name string, ok bool, why string) {
 	if m.Machine != "" {
 		name = m.Machine
 	}
-	fi, err := os.Stat(p.Path)
+	ok, why = matchesManifest(p.Path, m)
+	return name, ok, why
+}
+
+// matchesManifest reports whether the file at path has the size and SHA-256
+// its manifest m gives.
+func matchesManifest(path string, m manifest) (ok bool, why string) {
+	fi, err := os.Stat(path)
 	if err != nil {
-		return name, false, err.Error()
+		return false, err.Error()
 	}
 	if fi.Size() != m.Size {
-		return name, false, fmt.Sprintf("size %d does not match its manifest (%d): still syncing?", fi.Size(), m.Size)
+		return false, fmt.Sprintf("size %d does not match its manifest (%d): still syncing?", fi.Size(), m.Size)
 	}
 	cache := map[string]verifiedEntry{}
 	vp := verifiedPath()
@@ -489,34 +519,40 @@ func checkPeer(p paths.Peer) (name string, ok bool, why string) {
 			json.Unmarshal(b, &cache)
 		}
 	}
-	e, hit := cache[p.Path]
+	e, hit := cache[path]
 	if hit && e.Size == fi.Size() && e.MTime == fi.ModTime().UnixNano() && e.SHA256 == m.SHA256 {
-		return name, true, ""
+		return true, ""
 	}
-	sum, err := fileSHA256(p.Path)
+	sum, err := fileSHA256(path)
 	if err != nil {
-		return name, false, err.Error()
+		return false, err.Error()
 	}
 	if sum != m.SHA256 {
-		return name, false, "content does not match its manifest: still syncing?"
+		return false, "content does not match its manifest: still syncing?"
 	}
 	if vp != "" {
-		cache[p.Path] = verifiedEntry{fi.Size(), fi.ModTime().UnixNano(), sum}
+		cache[path] = verifiedEntry{fi.Size(), fi.ModTime().UnixNano(), sum}
 		if b, err := json.MarshalIndent(cache, "", "  "); err == nil {
 			os.MkdirAll(filepath.Dir(vp), 0o700)
 			writeFileAtomic(vp, append(b, '\n'), 0o600)
 		}
 	}
-	return name, true, ""
+	return true, ""
 }
 
 // usablePeers keeps the peers that can be read, named by their manifest, and
-// notes the others on errw.
+// notes the others on errw. A replica that cannot be read is replaced by the
+// newest kept copy of it that can, when its machine keeps any.
 func usablePeers(peers []paths.Peer, label string, errw io.Writer) []paths.Peer {
 	var out []paths.Peer
 	for _, p := range peers {
 		name, ok, why := checkPeer(p)
 		if !ok {
+			if copyPath, day, found := keptCopyFor(p.Path); found {
+				fmt.Fprintf(errw, "%s: peer %s (%s): %s; reading its copy of %s instead (%s)\n", label, name, p.Path, why, day, copyPath)
+				out = append(out, paths.Peer{Name: name, Path: copyPath})
+				continue
+			}
 			fmt.Fprintf(errw, "%s: skipping peer %s (%s): %s\n", label, name, p.Path, why)
 			continue
 		}
