@@ -26,7 +26,12 @@ const (
 // scenario-specific test seams (registered by init functions).
 var stressChildSetup []func()
 
+// TestMain pins the capacity preset to custom for the whole test binary
+// (stress children inherit it), so no test depends on how much RAM the host
+// has: auto would pick lite on a small machine and switch summaries off. A test
+// that wants a preset sets SESSION_INDEX_PRESET itself (see presets_cli_test.go).
 func TestMain(m *testing.M) {
+	os.Setenv("SESSION_INDEX_PRESET", "custom")
 	if os.Getenv(stressChildEnv) == "1" {
 		os.Exit(stressChild(os.Args[1:]))
 	}

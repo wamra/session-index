@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/wamra/session-index/internal/config"
 	"github.com/wamra/session-index/internal/embed"
 	"github.com/wamra/session-index/internal/ingest"
 	"github.com/wamra/session-index/internal/metrics"
@@ -19,7 +21,7 @@ import (
 func cmdSummarize(args []string, out, errw io.Writer) int {
 	fs := newFlags("summarize", errw)
 	maxN := fs.Int("max", 0, "stop after about N summaries (0 = all pending)")
-	budget := fs.Duration("budget", defaultSummarizeBudget, "stop after this long (0 = no limit)")
+	budget := fs.Duration("budget", manualSummarizeBudget(), "stop after this long (0 = no limit)")
 	ignoreBacklog := fs.Bool("ignore-backlog", false, "summarize even while chunks are waiting to be embedded")
 	model := fs.String("model", "", "summarizer model (default: summarize.model from the config)")
 	parallel := fs.Int("parallel", defaultSummarizeParallel, "concurrent requests")
@@ -72,9 +74,20 @@ func cmdSummarize(args []string, out, errw io.Writer) int {
 	return runSummarize(st, o, *model, *budget, true, out, errw)
 }
 
-// defaultSummarizeBudget bounds a `summarize` run that names no --budget, so
-// a forgotten run cannot hold the model server for hours.
-const defaultSummarizeBudget = 10 * time.Minute
+// manualSummarizeBudget bounds a `summarize` run that names no --budget, so a
+// forgotten run cannot hold the model server for hours. SESSION_INDEX_SUMMARIZE_BUDGET
+// wins over the preset's value (10 minutes unless the preset says otherwise).
+func manualSummarizeBudget() time.Duration {
+	if v := os.Getenv("SESSION_INDEX_SUMMARIZE_BUDGET"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	if cfg, err := loadConfig(); err == nil {
+		return cfg.Active.ManualSummarizeBudget()
+	}
+	return config.PresetInfo{}.ManualSummarizeBudget()
+}
 
 // embedBacklog is summarize.Opts.Backlog: embedding comes before summarizing,
 // so a run stops while transcript chunks are waiting for their vectors.

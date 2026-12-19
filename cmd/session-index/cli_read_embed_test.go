@@ -226,8 +226,8 @@ func TestCLISummarizeWaitsForTheEmbedBacklog(t *testing.T) {
 // A summarize run is bounded: ten minutes unless --budget says otherwise, and
 // a run that stops at its budget says so.
 func TestCLISummarizeBudgetStopsAndSaysSo(t *testing.T) {
-	if defaultSummarizeBudget != 10*time.Minute {
-		t.Fatalf("default budget %s", defaultSummarizeBudget)
+	if b := manualSummarizeBudget(); b != 10*time.Minute {
+		t.Fatalf("default budget %s", b)
 	}
 	seedAssetsFixture(t)
 	t.Setenv("SESSION_INDEX_OLLAMA", fakeOllama(t).URL)

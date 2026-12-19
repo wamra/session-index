@@ -1,0 +1,207 @@
+package config
+
+import (
+	"fmt"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// Preset names. "auto" picks lite, standard or full from the machine; "custom"
+// applies no preset layer at all.
+const (
+	PresetAuto     = "auto"
+	PresetLite     = "lite"
+	PresetStandard = "standard"
+	PresetFull     = "full"
+	PresetCustom   = "custom"
+)
+
+// Starting values for the auto rule: RAM below autoLiteRAM or fewer than
+// autoLiteCPUs CPUs is lite; at least autoFullRAM and autoFullCPUs is full;
+// everything else is standard. They are first guesses, to be tuned.
+const (
+	autoLiteRAM  = 16 << 30
+	autoLiteCPUs = 8
+	autoFullRAM  = 32 << 30
+	autoFullCPUs = 10
+)
+
+// Time budgets the presets set, and the ones custom keeps.
+const (
+	defaultManualBudget = 10 * time.Minute
+	fullManualBudget    = 30 * time.Minute
+	defaultHookBudget   = 45 * time.Second
+)
+
+// Machine is what the auto rule looks at.
+type Machine struct {
+	RAMBytes uint64 // 0 when it could not be read
+	CPUs     int
+}
+
+// Probe measures this machine. Tests replace it.
+var Probe = func() Machine { return Machine{RAMBytes: totalRAM(), CPUs: runtime.NumCPU()} }
+
+// AutoPreset maps a machine to lite, standard or full.
+func AutoPreset(m Machine) string {
+	switch {
+	case m.RAMBytes == 0:
+		return PresetStandard
+	case m.RAMBytes < autoLiteRAM || m.CPUs < autoLiteCPUs:
+		return PresetLite
+	case m.RAMBytes >= autoFullRAM && m.CPUs >= autoFullCPUs:
+		return PresetFull
+	}
+	return PresetStandard
+}
+
+// PresetInfo is the resolved preset and the defaults it supplies. The zero
+// value is custom: no layer.
+type PresetInfo struct {
+	Setting string // as chosen: auto, lite, standard, full or custom
+	Name    string // what it resolved to (never auto)
+	Source  string // where Setting came from: "env SESSION_INDEX_PRESET", "config.json", "plugin option", "default"
+	Machine *Machine
+
+	// What the preset supplies; each applies only where nothing more specific is set.
+	SummarizeEnabled *bool    // nil: leave the built-in default
+	SummarizeKinds   []string // nil: leave the built-in default (all)
+	ManualBudget     time.Duration
+	HookBudget       time.Duration
+}
+
+func presetNamed(name string) PresetInfo {
+	p := PresetInfo{Name: name, ManualBudget: defaultManualBudget, HookBudget: defaultHookBudget}
+	on, off := true, false
+	switch name {
+	case PresetLite:
+		p.SummarizeEnabled, p.HookBudget = &off, 0
+	case PresetStandard:
+		p.SummarizeEnabled, p.SummarizeKinds = &on, []string{"file_change", "asset"}
+	case PresetFull:
+		p.SummarizeEnabled, p.ManualBudget = &on, fullManualBudget
+	}
+	return p
+}
+
+// Supplies reports whether the preset layer is active (anything but custom).
+func (p PresetInfo) Supplies() bool { return p.Name != "" && p.Name != PresetCustom }
+
+// ManualSummarizeBudget is the default --budget of `summarize`.
+func (p PresetInfo) ManualSummarizeBudget() time.Duration {
+	if p.Name == "" {
+		return defaultManualBudget
+	}
+	return p.ManualBudget
+}
+
+// HookSummarizeBudget is how long the hook-spawned embed summarizes.
+func (p PresetInfo) HookSummarizeBudget() time.Duration {
+	if p.Name == "" {
+		return defaultHookBudget
+	}
+	return p.HookBudget
+}
+
+// Describe is one short line: the preset, how it was chosen.
+func (p PresetInfo) Describe() string {
+	if p.Name == "" {
+		return "custom (no preset layer)"
+	}
+	s := p.Name
+	if p.Setting == PresetAuto {
+		s = "auto -> " + p.Name
+		if p.Machine != nil {
+			ram := "RAM unknown"
+			if p.Machine.RAMBytes > 0 {
+				ram = fmt.Sprintf("%d GiB RAM", p.Machine.RAMBytes>>30)
+			}
+			s += fmt.Sprintf(" (%s, %d CPUs)", ram, p.Machine.CPUs)
+		}
+	}
+	if p.Source != "" && p.Source != "default" {
+		s += " [" + p.Source + "]"
+	}
+	return s
+}
+
+// ParsePreset normalises and validates a preset value.
+func ParsePreset(v string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(v))
+	switch s {
+	case PresetAuto, PresetLite, PresetStandard, PresetFull, PresetCustom:
+		return s, nil
+	}
+	return "", fmt.Errorf("preset %q: want %q, %q, %q, %q or %q", v, PresetAuto, PresetLite, PresetStandard, PresetFull, PresetCustom)
+}
+
+// resolvePreset picks the setting: SESSION_INDEX_PRESET, then the file key,
+// then the plugin option CLAUDE_PLUGIN_OPTION_PRESET, then auto.
+func resolvePreset(c *Config, getenv func(string) string) error {
+	setting, src := PresetAuto, "default"
+	switch {
+	case getenv("SESSION_INDEX_PRESET") != "":
+		setting, src = getenv("SESSION_INDEX_PRESET"), "env SESSION_INDEX_PRESET"
+	case strings.TrimSpace(c.Preset) != "":
+		setting, src = c.Preset, "config.json"
+	case strings.TrimSpace(getenv("CLAUDE_PLUGIN_OPTION_PRESET")) != "":
+		setting, src = getenv("CLAUDE_PLUGIN_OPTION_PRESET"), "plugin option"
+	}
+	setting, err := ParsePreset(setting)
+	if err != nil {
+		return fmt.Errorf("%s: %w", src, err)
+	}
+	var m *Machine
+	name := setting
+	if setting == PresetAuto {
+		mm := Probe()
+		m, name = &mm, AutoPreset(mm)
+	}
+	c.Active = presetNamed(name)
+	c.Active.Setting, c.Active.Source, c.Active.Machine = setting, src, m
+	return nil
+}
+
+// applyPreset fills the values only the preset layer knows about, where the
+// file left them unset. It runs inside Resolved, before the built-in defaults.
+func (c *Config) applyPreset() {
+	p := c.Active
+	if !p.Supplies() {
+		return
+	}
+	if c.Summarize.Enabled == nil && p.SummarizeEnabled != nil {
+		v := *p.SummarizeEnabled
+		c.Summarize.Enabled = &v
+	}
+	if len(c.Summarize.Kinds) == 0 && p.SummarizeKinds != nil {
+		c.Summarize.Kinds = append([]string(nil), p.SummarizeKinds...)
+	}
+}
+
+// presetValues lists what the preset supplied to an unresolved config, with
+// its source, for `config`.
+func (c Config) presetValues(getenv func(string) string) map[string]string {
+	p := c.Active
+	if !p.Supplies() {
+		return nil
+	}
+	m := map[string]string{}
+	if c.Summarize.Enabled == nil && p.SummarizeEnabled != nil {
+		m["summarize.enabled"] = fmt.Sprintf("%v (preset %s)", *p.SummarizeEnabled, p.Name)
+	}
+	if len(c.Summarize.Kinds) == 0 && p.SummarizeKinds != nil {
+		m["summarize.kinds"] = fmt.Sprintf("%s (preset %s)", strings.Join(p.SummarizeKinds, ","), p.Name)
+	}
+	for _, b := range []struct {
+		key string
+		d   time.Duration
+	}{{"summarize budget (manual)", p.ManualBudget}, {"summarize budget (hook)", p.HookBudget}} {
+		if getenv("SESSION_INDEX_SUMMARIZE_BUDGET") != "" {
+			m[b.key] = getenv("SESSION_INDEX_SUMMARIZE_BUDGET") + " (env SESSION_INDEX_SUMMARIZE_BUDGET)"
+		} else {
+			m[b.key] = fmt.Sprintf("%s (preset %s)", b.d, p.Name)
+		}
+	}
+	return m
+}

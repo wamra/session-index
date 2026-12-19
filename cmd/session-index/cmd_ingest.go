@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/wamra/session-index/internal/config"
 	"github.com/wamra/session-index/internal/embed"
 	"github.com/wamra/session-index/internal/hooks"
 	"github.com/wamra/session-index/internal/ingest"
@@ -241,7 +242,7 @@ var spawnEmbed = func(st *store.Store) error {
 	defer lf.Close()
 	cmd := exec.Command(self, "embed")
 	// The detached child summarizes for a bounded time after draining embeddings.
-	cmd.Env = append(os.Environ(), "SESSION_INDEX_SUMMARIZE_BUDGET=45s")
+	cmd.Env = append(os.Environ(), hookBudgetEnv()...)
 	cmd.Stdin = nil
 	cmd.Stdout, cmd.Stderr = lf, lf
 	detach(cmd)
@@ -249,6 +250,23 @@ var spawnEmbed = func(st *store.Store) error {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// hookBudgetEnv is the environment the hook-spawned embed gets so that it
+// summarizes for the preset's hook budget after draining. Nothing is added when
+// SESSION_INDEX_SUMMARIZE_BUDGET is already set (it wins) or the budget is 0.
+func hookBudgetEnv() []string {
+	if config.WithLegacy(os.Getenv)("SESSION_INDEX_SUMMARIZE_BUDGET") != "" {
+		return nil
+	}
+	hook := config.PresetInfo{}.HookSummarizeBudget()
+	if cfg, err := loadConfig(); err == nil {
+		hook = cfg.Active.HookSummarizeBudget()
+	}
+	if hook <= 0 {
+		return nil
+	}
+	return []string{"SESSION_INDEX_SUMMARIZE_BUDGET=" + hook.String()}
 }
 
 func cmdSweep(args []string, out, errw io.Writer) int {

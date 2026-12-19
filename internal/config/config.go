@@ -19,7 +19,11 @@ import (
 
 // Config is the contents of config.json.
 type Config struct {
-	Comment   string                   `json:"_comment,omitempty"`
+	Comment string `json:"_comment,omitempty"`
+	// Preset is the capacity preset: auto (the default), lite, standard, full or
+	// custom. It only supplies defaults; any key set below wins over it. The
+	// environment variable SESSION_INDEX_PRESET overrides it.
+	Preset    string                   `json:"preset,omitempty"`
 	Paths     Paths                    `json:"paths"`
 	Embed     provider.EmbedConfig     `json:"embed"`
 	Summarize provider.SummarizeConfig `json:"summarize"`
@@ -30,6 +34,9 @@ type Config struct {
 	// cache reads and the two cache-write lifetimes.
 	Pricing usage.PricingConfig `json:"pricing"`
 	Publish PublishConfig       `json:"publish"`
+
+	// Active is the preset Load resolved (the zero value is custom). Never read from the file.
+	Active PresetInfo `json:"-"`
 }
 
 // Paths locates the archive and what it reads. An empty value means the default
@@ -198,6 +205,9 @@ func Load(path string, getenv func(string) string) (c Config, found bool, err er
 		return Config{}, false, fmt.Errorf("config %s: %w", path, err)
 	}
 	applyEnv(&c, getenv)
+	if err := resolvePreset(&c, getenv); err != nil {
+		return Config{}, found, fmt.Errorf("config %s: %w", path, err)
+	}
 	return c, found, nil
 }
 
@@ -225,6 +235,7 @@ func applyEnv(c *Config, getenv func(string) string) {
 
 // Resolved returns c with every default filled in.
 func (c Config) Resolved() Config {
+	c.applyPreset()
 	c.Embed = c.Embed.Resolved()
 	c.Summarize = c.Summarize.Resolved()
 	def := func(v *int, d int) {
@@ -252,6 +263,11 @@ func (c Config) Validate() error {
 	}
 	if err := c.Pricing.Validate(); err != nil {
 		return err
+	}
+	if c.Preset != "" {
+		if _, err := ParsePreset(c.Preset); err != nil {
+			return err
+		}
 	}
 	for _, n := range []struct {
 		key string
@@ -339,15 +355,21 @@ func Effective(c Config, src string, getenv func(string) string) []byte {
 		}
 		return "unset"
 	}
-	b, _ := json.MarshalIndent(struct {
-		Source string `json:"_source"`
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false) // keep "->" readable
+	enc.SetIndent("", "  ")
+	enc.Encode(struct {
+		Source       string            `json:"_source"`
+		Preset       string            `json:"_preset"`
+		PresetValues map[string]string `json:"_preset_values,omitempty"`
 		out
 		EmbedKey     string `json:"_embed_api_key"`
 		SummarizeKey string `json:"_summarize_api_key"`
 		EmbedCap     string `json:"_embed_daily_cap"`
 		SummarizeCap string `json:"_summarize_daily_cap"`
-	}{src, r.out(""), state(r.Embed.APIKeyEnv), state(r.Summarize.APIKeyEnv), capText(r.Embed.DailyCap), capText(r.Summarize.DailyCap)}, "", "  ")
-	return append(b, '\n')
+	}{src, c.Active.Describe(), c.presetValues(getenv), r.out(""), state(r.Embed.APIKeyEnv), state(r.Summarize.APIKeyEnv), capText(r.Embed.DailyCap), capText(r.Summarize.DailyCap)})
+	return buf.Bytes()
 }
 
 func capText(f func() (int, string)) string {
