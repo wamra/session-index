@@ -31,10 +31,20 @@ const (
 	MaxOutDims     = 32
 )
 
-// basisMax is the most vectors the basis is fitted on (the export itself may
-// be larger: it is then projected in a second streaming pass). A var so a
-// test can force that pass.
+// basisMax is the number of vectors the basis is fitted on (a deterministic
+// even sample, whatever --limit is; the export is projected in a second
+// streaming pass). A var so a test can use a small sample.
 var basisMax = 20000
+
+// basisTolerance is how far the vector count may drift from the count the
+// cached basis was fitted at before the basis is fitted again.
+const basisTolerance = 0.10
+
+// basisFresh reports whether a basis fitted at fitted vectors still serves
+// total vectors.
+func basisFresh(fitted, total int) bool {
+	return fitted > 0 && math.Abs(float64(total-fitted)) <= basisTolerance*float64(fitted)
+}
 
 // Point is one exported vector.
 type Point struct {
@@ -76,18 +86,16 @@ func CachePath(dbPath string) string {
 type cacheFile struct {
 	Schema      string     `json:"schema"`
 	Fingerprint string     `json:"fingerprint"`
-	Total       int        `json:"total"`
-	Limit       int        `json:"limit"`
-	OutDims     int        `json:"out_dims"`
+	Total       int        `json:"total"` // vector count when the basis was fitted
 	Basis       *pca.Basis `json:"basis"`
 }
 
-const cacheSchema = "vectors-basis/1"
+const cacheSchema = "vectors-basis/2"
 
-// LoadBasis returns the cached basis when it was fitted for the embedder
-// fingerprint and vector size, whatever the vector count and limit were, or
-// nil. A search uses it to place a query and its hits in the space the last
-// export drew.
+// LoadBasis returns the cached basis (up to MaxOutDims components; the first
+// two are the map) when it was fitted for the embedder fingerprint and
+// vector size, or nil. A search uses it to place a query and its hits in
+// the space every export draws.
 func LoadBasis(dbPath, fingerprint string, dims int) *pca.Basis {
 	c := readCache(dbPath)
 	if c == nil || c.Fingerprint != fingerprint || c.Basis == nil || c.Basis.Dims != dims || c.Basis.Out() < 2 {
@@ -220,19 +228,20 @@ func Export(ctx context.Context, st *store.Store, fingerprint string, o Opts) (*
 		return doc, nil
 	}
 	want := min(o.Limit, total)
-	out := min(o.OutDims, dims, total-1)
 
+	// The basis does not depend on --limit or --dims: it is fitted once, on
+	// a fixed-size deterministic sample, with MaxOutDims components, and
+	// kept while the vector count stays within basisTolerance of the count
+	// it was fitted at.
 	var basis *pca.Basis
-	if c := readCache(o.DBPath); c != nil && c.Fingerprint == fingerprint && c.Total == total && c.Limit == o.Limit && c.OutDims == out && c.Basis.Dims == dims {
+	if c := readCache(o.DBPath); c != nil && c.Fingerprint == fingerprint && c.Basis.Dims == dims && basisFresh(c.Total, total) {
 		basis = c.Basis
 	}
-	var metas []rowMeta
-	var coords [][]float64
 	if basis == nil {
-		fitN := min(want, basisMax)
+		fitN := min(total, basisMax)
 		x := make([]float32, 0, fitN*dims)
 		keep := sampler(total, fitN)
-		var fitMeta []rowMeta
+		n := 0
 		j := 0
 		err := scan(ctx, st, dims, func(r *store.VecRow) error {
 			if len(r.Embedding) != 4*dims {
@@ -249,60 +258,52 @@ func Export(ctx context.Context, st *store.Store, fingerprint string, o Opts) (*
 				return nil
 			}
 			x = append(x, v...)
-			fitMeta = append(fitMeta, rowMeta{r.ID, r.Project, firstNonEmpty(r.Role, r.Kind), r.TS})
+			n++
 			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
-		n := len(fitMeta)
 		if n < 2 {
 			return doc, nil
 		}
-		if basis, err = pca.Fit(x, n, dims, out); err != nil {
+		if basis, err = pca.Fit(x, n, dims, min(MaxOutDims, dims, n-1)); err != nil {
 			return nil, err
 		}
-		if want <= basisMax {
-			metas = fitMeta
-			coords = make([][]float64, n)
-			for i := 0; i < n; i++ {
-				coords[i] = make([]float64, basis.Out())
-				basis.ProjectCentered(x[i*dims:(i+1)*dims], coords[i]) // Fit centred x in place
-			}
-		}
-		if err := writeCache(o.DBPath, cacheFile{Schema: cacheSchema, Fingerprint: fingerprint, Total: total, Limit: o.Limit, OutDims: out, Basis: basis}); err != nil && o.Warn != nil {
+		if err := writeCache(o.DBPath, cacheFile{Schema: cacheSchema, Fingerprint: fingerprint, Total: total, Basis: basis}); err != nil && o.Warn != nil {
 			o.Warn(fmt.Sprintf("basis cache not written: %v", err))
 		}
 	}
-	if coords == nil {
-		keep := sampler(total, want)
-		v := make([]float32, dims)
-		j := 0
-		err := scan(ctx, st, dims, func(r *store.VecRow) error {
-			if len(r.Embedding) != 4*dims {
-				return nil
-			}
-			use := keep(j)
-			j++
-			if !use {
-				return nil
-			}
-			decode(r.Embedding, v)
-			if !finite(v) {
-				return nil
-			}
-			c := make([]float64, basis.Out())
-			basis.Project(v, c)
-			coords = append(coords, c)
-			metas = append(metas, rowMeta{r.ID, r.Project, firstNonEmpty(r.Role, r.Kind), r.TS})
+	out := min(o.OutDims, basis.Out())
+	var metas []rowMeta
+	var coords [][]float64
+	keep := sampler(total, want)
+	v := make([]float32, dims)
+	full := make([]float64, basis.Out())
+	j := 0
+	err = scan(ctx, st, dims, func(r *store.VecRow) error {
+		if len(r.Embedding) != 4*dims {
 			return nil
-		})
-		if err != nil {
-			return nil, err
 		}
+		use := keep(j)
+		j++
+		if !use {
+			return nil
+		}
+		decode(r.Embedding, v)
+		if !finite(v) {
+			return nil
+		}
+		basis.Project(v, full)
+		coords = append(coords, append([]float64(nil), full[:out]...))
+		metas = append(metas, rowMeta{r.ID, r.Project, firstNonEmpty(r.Role, r.Kind), r.TS})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	doc.OutDims = basis.Out()
-	doc.Variance = roundAll(basis.Variance, 1e5)
+	doc.OutDims = out
+	doc.Variance = roundAll(basis.Variance[:out], 1e5)
 	if err := fill(ctx, st, doc, metas, coords); err != nil {
 		return nil, err
 	}

@@ -166,16 +166,16 @@ func TestLoadBasisMatchesFingerprintAndSize(t *testing.T) {
 	}
 	export(t, st, p, 50, 2)
 	b := LoadBasis(p, fp, store.VecDim)
-	if b == nil || b.Out() != 2 || b.Dims != store.VecDim {
+	if b == nil || b.Out() < 2 || b.Out() > MaxOutDims || b.Dims != store.VecDim {
 		t.Fatalf("basis: %+v", b)
 	}
 	if LoadBasis(p, "other|model|768|x|v1", store.VecDim) != nil || LoadBasis(p, fp, 384) != nil {
 		t.Fatal("basis of another embedder accepted")
 	}
-	// A cache of one component is no map: search wants two.
+	// Whatever --dims an export asks, the cache holds the full basis.
 	export(t, st, p, 50, 1)
-	if LoadBasis(p, fp, store.VecDim) != nil {
-		t.Fatal("one-component basis accepted")
+	if b := LoadBasis(p, fp, store.VecDim); b == nil || b.Out() < 2 {
+		t.Fatal("basis lost after a one-dimension export")
 	}
 	os.WriteFile(CachePath(p), []byte("{not json"), 0o644)
 	if LoadBasis(p, fp, store.VecDim) != nil {
@@ -189,5 +189,90 @@ func TestModel(t *testing.T) {
 	}
 	if Model("x") != "x" {
 		t.Fatal("short fingerprint")
+	}
+}
+
+func fileState(t *testing.T, p string) (time.Time, []byte) {
+	t.Helper()
+	fi, err := os.Stat(CachePath(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(CachePath(p))
+	return fi.ModTime(), b
+}
+
+func TestBasisIndependentOfLimitAndDims(t *testing.T) {
+	st, p := seed(t, 300)
+	d32, _ := export(t, st, p, 300, 32)
+	_, before := fileState(t, p)
+	d2, _ := export(t, st, p, 100, 2)
+	_, after := fileState(t, p)
+	if string(before) != string(after) {
+		t.Fatal("a different limit rewrote the basis cache")
+	}
+	if len(d32.Points[0].V) != d32.OutDims || d2.OutDims != 2 {
+		t.Fatalf("out dims %d %d", d32.OutDims, d2.OutDims)
+	}
+	byKey := map[string][]float64{}
+	for _, pt := range d32.Points {
+		byKey[pt.Key] = pt.V
+	}
+	shared := 0
+	for _, pt := range d2.Points {
+		if v, ok := byKey[pt.Key]; ok {
+			shared++
+			if v[0] != pt.V[0] || v[1] != pt.V[1] {
+				t.Fatalf("point %s: %v vs %v", pt.Key, v[:2], pt.V)
+			}
+		}
+	}
+	if shared == 0 {
+		t.Fatal("no shared point to compare")
+	}
+	for i := 0; i < 2; i++ {
+		if d32.Variance[i] != d2.Variance[i] {
+			t.Fatalf("variance %v vs %v", d32.Variance[:2], d2.Variance)
+		}
+	}
+}
+
+func TestBasisKeptWhileCountGrowsUnderTenPercent(t *testing.T) {
+	st, p := seed(t, 200)
+	export(t, st, p, 100, 2)
+	_, first := fileState(t, p)
+	addChunks(t, st, 201, 215) // +7.5%
+	export(t, st, p, 100, 2)
+	if _, now := fileState(t, p); string(now) != string(first) {
+		t.Fatal("basis refitted under 10% growth")
+	}
+	addChunks(t, st, 216, 230) // +15% in all
+	export(t, st, p, 100, 2)
+	if _, now := fileState(t, p); string(now) == string(first) {
+		t.Fatal("basis kept after 10% growth")
+	}
+	if c := readCache(p); c == nil || c.Total != 230 {
+		t.Fatalf("cache %+v", c)
+	}
+}
+
+func addChunks(t *testing.T, st *store.Store, from, to int) {
+	t.Helper()
+	db := st.DB()
+	ts := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	for i := from; i <= to; i++ {
+		rec := 1000 + i
+		db.Exec(`INSERT INTO files(id, path) VALUES (?,?)`, rec, fmt.Sprintf("f%d", i))
+		db.Exec(`INSERT INTO records(id,file_id,line_no,byte_off,byte_len,session_id,ts) VALUES (?,?,1,0,0,?,?)`, rec, rec, "s1", ts.Format(time.RFC3339))
+		if _, err := db.Exec(`INSERT INTO chunks(id,record_id,session_id,kind,role,ts,seq,text) VALUES (?,?,?,?,?,?,0,?)`, i, rec, "s1", "text", "user", ts.Format(time.RFC3339), fmt.Sprintf("chunk %d", i)); err != nil {
+			t.Fatal(err)
+		}
+		v := make([]float32, store.VecDim)
+		v[i%5] = 1
+		v[10+i%7] = 0.1 * float32(i%11)
+		if _, err := db.Exec(`INSERT INTO chunk_vec(rowid,embedding,session_id,project,kind,role,ts) VALUES (?,?,?,?,?,?,?)`,
+			i, embed.VecBytes(v), "s1", "alpha", "text", "user", ts.Unix()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
