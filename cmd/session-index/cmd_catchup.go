@@ -54,6 +54,12 @@ func summariesOff() (string, error) {
 }
 
 func cmdCatchUp(args []string, out, errw io.Writer) int {
+	sigCtx, stop := signalContext()
+	defer stop()
+	return interrupted(sigCtx, catchUpCmd(sigCtx, args, out, errw))
+}
+
+func catchUpCmd(sigCtx context.Context, args []string, out, errw io.Writer) int {
 	fs := newFlags("catch-up", errw)
 	budget := fs.Duration("budget", defaultCatchupBudget, "stop after this long in total (0 = no limit)")
 	maxLoad := fs.Float64("max-load", catchupMaxLoad, "do not start while the 1-minute load average per CPU is above this")
@@ -83,7 +89,7 @@ func cmdCatchUp(args []string, out, errw io.Writer) int {
 		recordCatchUp(dir, o, "")
 		return 0
 	}
-	return catchUpRun(dir, *budget, *force, sig, lim, out, errw)
+	return catchUpRun(sigCtx, dir, *budget, *force, sig, lim, out, errw)
 }
 
 func catchUpDryRun(budget time.Duration, force bool, gate catchup.Decision, out, errw io.Writer) int {
@@ -141,7 +147,7 @@ func firstLine(s string) string {
 	return l
 }
 
-func catchUpRun(dir string, budget time.Duration, force bool, sig catchup.Signals, lim catchup.Limits, out, errw io.Writer) int {
+func catchUpRun(sigCtx context.Context, dir string, budget time.Duration, force bool, sig catchup.Signals, lim catchup.Limits, out, errw io.Writer) int {
 	start := time.Now()
 	_ = os.MkdirAll(dir, 0o755)
 	_ = catchup.CapFile(filepath.Join(dir, catchup.StdoutName))
@@ -151,7 +157,7 @@ func catchUpRun(dir string, budget time.Duration, force bool, sig catchup.Signal
 	var errs, notes []string
 	embedded, summarized := 0, 0
 
-	bctx := context.Background()
+	bctx := sigCtx
 	cancel := func() {}
 	if budget > 0 {
 		bctx, cancel = context.WithTimeout(bctx, budget)
@@ -256,7 +262,7 @@ func catchUpRun(dir string, budget time.Duration, force bool, sig catchup.Signal
 				slice = min(slice, left)
 			}
 			var sb, se bytes.Buffer
-			c := runSummarize(st, summarize.Opts{Max: catchupSliceItems, Parallel: defaultSummarizeParallel, Backlog: embedBacklog(st)}, "", slice, false, &sb, &se)
+			c := runSummarize(bctx, st, summarize.Opts{Max: catchupSliceItems, Parallel: defaultSummarizeParallel, Backlog: embedBacklog(st)}, "", slice, false, &sb, &se)
 			w.Write(sb.Bytes())
 			ew.Write(se.Bytes())
 			if c != 0 {
