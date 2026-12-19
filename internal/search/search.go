@@ -68,6 +68,11 @@ type Opts struct {
 	Warn func(msg string)
 	// Timing, when non-nil, receives how long the query embedding took.
 	Timing *Timing
+	// Explain, when non-nil, is filled with how the search ran (stages, legs,
+	// raw scores, vectors). It changes nothing about the ranking.
+	Explain *Explain
+	// ExplainTerms also embeds each query term on its own (needs Explain).
+	ExplainTerms bool
 }
 
 // Timing is what a Run measured about itself.
@@ -101,6 +106,10 @@ type Hit struct {
 	// ("vector", "fts"): hybrid mode. Empty when one leg answered alone, which
 	// the route already says.
 	Legs []string
+	// Key identifies the hit in an explanation: the chunk id, prefixed with the
+	// archive name for a hit of a peer archive.
+	Key string
+	ck  ckey
 }
 
 // Hit tags.
@@ -121,11 +130,13 @@ func (f filter) set() bool {
 
 // cand is a leg result: a chunk id with a leg-local score (higher is better).
 type cand struct {
-	src   int // index into the sources slice (0 = own archive)
-	id    int64
-	score float64
-	snip  string // record-level hits (id < 0): tool text snippet
-	found uint8  // set by fuse: which of its two lists held the candidate (1 = first, 2 = second)
+	src    int // index into the sources slice (0 = own archive)
+	id     int64
+	score  float64
+	snip   string  // record-level hits (id < 0): tool text snippet
+	found  uint8   // set by fuse: which of its two lists held the candidate (1 = first, 2 = second)
+	raw    float64 // the leg's own number (bm25) when the search is explained
+	hasRaw bool
 }
 
 type ckey struct {
@@ -166,6 +177,14 @@ func (s *source) profileExpr() string {
 		return `COALESCE(NULLIF(s.profile,''),'')`
 	}
 	return `''`
+}
+
+// key is the explanation key of the chunk (or record, negative) id of s.
+func (s *source) key(id int64) string {
+	if s.own {
+		return fmt.Sprintf("%d", id)
+	}
+	return fmt.Sprintf("%s:%d", s.name, id)
 }
 
 // openSources returns the own archive followed by every peer that opens.
@@ -255,7 +274,7 @@ func merge(legs [][]cand, n int) []cand {
 func ftsAll(ctx context.Context, srcs []*source, o Opts, q string, n int, f filter, withTools bool) ([]cand, error) {
 	var legs [][]cand
 	for i, s := range srcs {
-		r, err := ftsLeg(ctx, s.db, q, n, f, withTools)
+		r, err := ftsLeg(ctx, s.db, q, n, f, withTools, o.Explain != nil)
 		if err != nil {
 			if e := legErr(o, s, err); e != nil {
 				return nil, e
@@ -279,6 +298,8 @@ func vectorAll(ctx context.Context, srcs []*source, o Opts, qv *queryVec, n int,
 	}
 	var legs [][]cand
 	limit := n
+	scanned := 0
+	defer func() { qv.scanned = scanned }()
 	for i, s := range srcs {
 		if s.vecSkip != "" {
 			o.warn("%s", s.vecSkip)
@@ -288,11 +309,13 @@ func vectorAll(ctx context.Context, srcs []*source, o Opts, qv *queryVec, n int,
 		var err error
 		exact := false
 		if o.Profile != "" {
-			r, exact, err = exactProfileLeg(ctx, s, o.Profile, v, f)
+			r, exact, err = exactProfileLeg(ctx, s, o.Profile, v, f, &scanned)
 		}
 		qv.exact = qv.exact || exact
 		if !exact && err == nil {
-			r, err = vecLeg(ctx, s.db, v, min(n, maxVecK), f)
+			var sc int
+			r, sc, err = vecLegN(ctx, s.db, v, min(n, maxVecK), f)
+			scanned += sc
 		}
 		if err != nil {
 			if e := legErr(o, s, err); e != nil {
@@ -330,12 +353,16 @@ func Run(ctx context.Context, st *store.Store, emb provider.Embedder, q string, 
 		return nil, "", errors.New("no archive: there is no own archive and no peer archive could be opened")
 	}
 
-	qv := &queryVec{emb: emb, q: q, timing: o.Timing}
+	qv := &queryVec{emb: emb, q: q, timing: o.Timing, ex: o.Explain}
 	if o.Mode == "" || o.Mode == "auto" {
 		qv.warn = o.warn // the other modes return the error
 	}
+	start := time.Now()
 	hits, route, err := runPool(ctx, srcs, qv, q, o, f, n, k)
 	if err != nil || o.Profile == "" {
+		if err == nil {
+			o.Explain.finish(ctx, srcs, qv, emb, q, o, hits, route, time.Since(start))
+		}
 		return hits, route, err
 	}
 	// The profile filter is applied after ranking, so a small profile can
@@ -359,6 +386,7 @@ func Run(ctx context.Context, st *store.Store, emb provider.Embedder, q string, 
 			return nil, "", err
 		}
 	}
+	o.Explain.finish(ctx, srcs, qv, emb, q, o, hits, route, time.Since(start))
 	return hits, route, nil
 }
 
@@ -373,6 +401,11 @@ type queryVec struct {
 	exact  bool // an exact-scan leg ran (its pool still grows past maxVecK)
 	warn   func(string, ...any)
 	timing *Timing
+	// For an explanation: the time the embedding took, how many vectors the
+	// last vector leg compared, and where to record the embedding.
+	embedDur time.Duration
+	scanned  int
+	ex       *Explain
 }
 
 func (c *queryVec) get(ctx context.Context) ([]float32, error) {
@@ -388,9 +421,11 @@ func (c *queryVec) get(ctx context.Context) ([]float32, error) {
 	defer cancel()
 	start := time.Now()
 	c.v, c.err = provider.Query(ectx, c.emb, c.q)
+	c.embedDur = time.Since(start)
 	if c.timing != nil {
-		c.timing.Embedded, c.timing.Embed = true, time.Since(start)
+		c.timing.Embedded, c.timing.Embed = true, c.embedDur
 	}
+	c.ex.recordEmbed(c.emb, c.v, c.err, c.embedDur)
 	if c.warn != nil && errors.Is(c.err, provider.ErrRemoteModel) {
 		c.warn("%v; using full-text search", c.err)
 	}
@@ -403,6 +438,9 @@ const maxVecK = 4096
 
 // runPool runs the routed legs with candidate pool n and groups the result.
 func runPool(ctx context.Context, srcs []*source, qv *queryVec, q string, o Opts, f filter, n, k int) ([]Hit, string, error) {
+	ex := o.Explain
+	ex.reset()
+	tRoute := time.Now()
 	mode := o.Mode
 	switch mode {
 	case "", "auto":
@@ -412,53 +450,92 @@ func runPool(ctx context.Context, srcs []*source, qv *queryVec, q string, o Opts
 		return nil, "", fmt.Errorf("search: unknown mode %q", o.Mode)
 	}
 
+	// The legs, each timed and recorded when the search is explained.
+	runFTS := func(withTools bool) ([]cand, error) {
+		t := time.Now()
+		r, err := ftsAll(ctx, srcs, o, q, n, f, withTools)
+		if err == nil {
+			ex.recordFTS(ctx, srcs, r, time.Since(t), withTools)
+		}
+		return r, err
+	}
+	runVec := func() ([]cand, error) {
+		t, wasDone := time.Now(), qv.done
+		r, err := vectorAll(ctx, srcs, o, qv, n, f)
+		d := time.Since(t)
+		if !wasDone && qv.done {
+			d -= qv.embedDur // the embedding is its own stage
+		}
+		if err == nil {
+			ex.recordVector(r, qv.scanned, max(d, 0))
+		}
+		return r, err
+	}
+
 	var ranked []cand
 	route := mode
+	reason := ""
+	words := len(strings.Fields(q))
 	switch mode {
 	case "fts":
-		r, err := ftsAll(ctx, srcs, o, q, n, f, !o.NoToolFTS)
+		reason = "mode fts: full text only"
+		ex.routeDone(time.Since(tRoute))
+		r, err := runFTS(!o.NoToolFTS)
 		if err != nil {
 			return nil, "", err
 		}
 		ranked = r
 	case "vector":
-		r, err := vectorAll(ctx, srcs, o, qv, n, f)
+		reason = "mode vector: nearest stored vectors only"
+		ex.routeDone(time.Since(tRoute))
+		r, err := runVec()
 		if err != nil {
 			return nil, "", err
 		}
 		ranked = r
 	case "hybrid":
-		fr, err := ftsAll(ctx, srcs, o, q, n, f, !o.NoToolFTS)
+		reason = "mode hybrid: full text and vector fused"
+		ex.routeDone(time.Since(tRoute))
+		fr, err := runFTS(!o.NoToolFTS)
 		if err != nil {
 			return nil, "", err
 		}
-		vr, err := vectorAll(ctx, srcs, o, qv, n, f)
+		vr, err := runVec()
 		if err != nil {
 			return nil, "", err
 		}
+		t := time.Now()
 		ranked = fuse(vr, fr, rrfK)
+		ex.recordFuse(len(vr)+len(fr), len(ranked), time.Since(t))
 	case "auto":
 		if LooksLikeIdentifier(q) {
 			route = "fts"
-			r, err := ftsAll(ctx, srcs, o, q, n, f, !o.NoToolFTS)
+			reason = fmt.Sprintf("%s, identifier-shaped: full text", plural(words, "word"))
+			ex.routeDone(time.Since(tRoute))
+			r, err := runFTS(!o.NoToolFTS)
 			if err != nil {
 				return nil, "", err
 			}
 			ranked = r
 			if len(ranked) == 0 {
-				vr, err := vectorAll(ctx, srcs, o, qv, n, f)
+				vr, err := runVec()
 				switch {
 				case err == nil:
 					ranked, route = vr, "vector"
+					reason += " found nothing; vector instead"
 				case ctx.Err() != nil:
 					return nil, "", ctx.Err()
 				case !isDown(err):
 					return nil, "", err
+				default:
+					reason += " found nothing; embedder unavailable"
 				}
 			}
 		} else {
 			route = "vector"
-			vr, err := vectorAll(ctx, srcs, o, qv, n, f)
+			reason = fmt.Sprintf("%s, not identifier-shaped: vector", plural(words, "word"))
+			ex.routeDone(time.Since(tRoute))
+			vr, err := runVec()
 			switch {
 			case err == nil:
 				ranked = vr
@@ -466,7 +543,8 @@ func runPool(ctx context.Context, srcs []*source, qv *queryVec, q string, o Opts
 				return nil, "", ctx.Err()
 			case isDown(err):
 				route = "fts-fallback"
-				r, ferr := ftsAll(ctx, srcs, o, q, n, f, false)
+				reason += "; embedder unavailable, full text instead"
+				r, ferr := runFTS(false)
 				if ferr != nil {
 					return nil, "", ferr
 				}
@@ -476,8 +554,18 @@ func runPool(ctx context.Context, srcs []*source, qv *queryVec, q string, o Opts
 			}
 		}
 	}
+	tGroup := time.Now()
 	hits, err := group(ctx, srcs, o, ranked, k)
+	ex.recordGroup(time.Since(tGroup), len(ranked), len(hits), o.PerSession)
+	ex.keep(ranked, reason)
 	return hits, route, err
+}
+
+func plural(n int, w string) string {
+	if n == 1 {
+		return "1 " + w
+	}
+	return fmt.Sprintf("%d %ss", n, w)
 }
 
 // isDown reports whether err leaves search without an embedder: the full-text
@@ -489,15 +577,21 @@ func isDown(err error) bool {
 // vecLeg is a standalone KNN over chunk_vec (never joined); filters run
 // inside the KNN through the metadata columns. Score is 1 - distance.
 func vecLeg(ctx context.Context, db *sql.DB, v []float32, n int, f filter) ([]cand, error) {
+	out, _, err := vecLegN(ctx, db, v, n, f)
+	return out, err
+}
+
+// vecLegN is vecLeg that also reports how many vectors were compared.
+func vecLegN(ctx context.Context, db *sql.DB, v []float32, n int, f filter) ([]cand, int, error) {
 	vf := store.VecFilter{Project: f.Project, Kind: f.Kind, Role: f.Role, Dims: len(v)}
 	if !f.Since.IsZero() {
 		vf.Since = f.Since.Unix()
 	}
-	out, err := rankVectors(ctx, db, v, n, vf)
+	out, scanned, err := rankVectorsN(ctx, db, v, n, vf)
 	if err != nil {
-		return nil, fmt.Errorf("vector search: %w", err)
+		return nil, 0, fmt.Errorf("vector search: %w", err)
 	}
-	return out, nil
+	return out, scanned, nil
 }
 
 var (
@@ -587,7 +681,7 @@ func allowedCTE(f filter) (string, []any) {
 // ftsLeg runs the cascade on chunk_fts (and tool_fts when withTools),
 // unioning tool hits into the leg. Score is the RRF contribution of the
 // rank within the leg.
-func ftsLeg(ctx context.Context, db *sql.DB, q string, n int, f filter, withTools bool) ([]cand, error) {
+func ftsLeg(ctx context.Context, db *sql.DB, q string, n int, f filter, withTools, raw bool) ([]cand, error) {
 	cascade := ftsQuery(q)
 	if len(cascade) == 0 {
 		return nil, nil
@@ -598,9 +692,20 @@ func ftsLeg(ctx context.Context, db *sql.DB, q string, n int, f filter, withTool
 		join = ` JOIN allowed ON allowed.id = chunk_fts.rowid`
 	}
 	var chunkIDs []int64
+	chunkRaw := map[int64]float64{} // bm25 per chunk, kept only when the search is explained
 	for _, m := range cascade {
 		args := append(append([]any{}, cargs...), m, n)
-		got, err := queryIDs(ctx, db, cte+`SELECT chunk_fts.rowid FROM chunk_fts`+join+` WHERE chunk_fts MATCH ? ORDER BY bm25(chunk_fts) LIMIT ?`, args)
+		var got []int64
+		var err error
+		if raw {
+			var sc []float64
+			got, sc, err = queryScored(ctx, db, cte+`SELECT chunk_fts.rowid, bm25(chunk_fts) FROM chunk_fts`+join+` WHERE chunk_fts MATCH ? ORDER BY bm25(chunk_fts) LIMIT ?`, args)
+			for i, id := range got {
+				chunkRaw[id] = sc[i]
+			}
+		} else {
+			got, err = queryIDs(ctx, db, cte+`SELECT chunk_fts.rowid FROM chunk_fts`+join+` WHERE chunk_fts MATCH ? ORDER BY bm25(chunk_fts) LIMIT ?`, args)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("fts search: %w", err)
 		}
@@ -611,9 +716,10 @@ func ftsLeg(ctx context.Context, db *sql.DB, q string, n int, f filter, withTool
 	}
 	var toolIDs []int64
 	snips := map[int64]string{}
+	toolRaw := map[int64]float64{} // bm25 of the tool text a chunk was found through, when explained
 	if withTools {
 		for _, m := range cascade {
-			recs, texts, err := queryToolHits(ctx, db, m, n)
+			recs, texts, scores, err := queryToolHits(ctx, db, m, n, raw)
 			if err != nil {
 				return nil, fmt.Errorf("tool fts search: %w", err)
 			}
@@ -621,9 +727,21 @@ func ftsLeg(ctx context.Context, db *sql.DB, q string, n int, f filter, withTool
 				continue
 			}
 			var err2 error
-			toolIDs, err2 = toolChunks(ctx, db, recs, f)
+			var recOf map[int64]int64
+			toolIDs, recOf, err2 = toolChunks(ctx, db, recs, f)
 			if err2 != nil {
 				return nil, err2
+			}
+			if raw {
+				best := map[int64]float64{}
+				for i, r := range recs {
+					if _, ok := best[r]; !ok {
+						best[r] = scores[i]
+					}
+				}
+				for id, r := range recOf {
+					toolRaw[id] = best[r]
+				}
 			}
 			for i, r := range recs {
 				if _, ok := snips[r]; !ok {
@@ -646,6 +764,13 @@ func ftsLeg(ctx context.Context, db *sql.DB, q string, n int, f filter, withTool
 		if id < 0 {
 			out[i].snip = snips[-id]
 		}
+		if raw {
+			if v, ok := chunkRaw[id]; ok {
+				out[i].raw, out[i].hasRaw = v, true
+			} else if v, ok := toolRaw[id]; ok {
+				out[i].raw, out[i].hasRaw = v, true
+			}
+		}
 	}
 	return out, nil
 }
@@ -665,24 +790,52 @@ func snippet(s string) string {
 
 // queryToolHits returns the best-first tool_fts record ids for match m with
 // the (snippet-trimmed) tool text of each row.
-func queryToolHits(ctx context.Context, db *sql.DB, m string, n int) ([]int64, []string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT record_id, text FROM tool_fts WHERE tool_fts MATCH ? ORDER BY bm25(tool_fts) LIMIT ?`, m, n)
+func queryToolHits(ctx context.Context, db *sql.DB, m string, n int, raw bool) ([]int64, []string, []float64, error) {
+	q := `SELECT record_id, text, 0 FROM tool_fts WHERE tool_fts MATCH ? ORDER BY bm25(tool_fts) LIMIT ?`
+	if raw { // the bm25 of each row, for an explanation
+		q = `SELECT record_id, text, bm25(tool_fts) FROM tool_fts WHERE tool_fts MATCH ? ORDER BY bm25(tool_fts) LIMIT ?`
+	}
+	rows, err := db.QueryContext(ctx, q, m, n)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 	var recs []int64
 	var texts []string
+	var scores []float64
 	for rows.Next() {
 		var id int64
 		var t string
-		if err := rows.Scan(&id, &t); err != nil {
-			return nil, nil, err
+		var sc float64
+		if err := rows.Scan(&id, &t, &sc); err != nil {
+			return nil, nil, nil, err
 		}
 		recs = append(recs, id)
 		texts = append(texts, snippet(t))
+		scores = append(scores, sc)
 	}
-	return recs, texts, rows.Err()
+	return recs, texts, scores, rows.Err()
+}
+
+// queryScored is queryIDs for a query that selects an id and a score.
+func queryScored(ctx context.Context, db *sql.DB, q string, args []any) ([]int64, []float64, error) {
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	var scores []float64
+	for rows.Next() {
+		var id int64
+		var sc float64
+		if err := rows.Scan(&id, &sc); err != nil {
+			return nil, nil, err
+		}
+		ids = append(ids, id)
+		scores = append(scores, sc)
+	}
+	return ids, scores, rows.Err()
 }
 
 func queryIDs(ctx context.Context, db *sql.DB, q string, args []any) ([]int64, error) {
@@ -763,7 +916,9 @@ func group(ctx context.Context, srcs []*source, o Opts, ranked []cand, k int) ([
 		if len(bySrc[i]) == 0 {
 			continue
 		}
+		tHydrate := time.Now()
 		m, err := details(ctx, s, bySrc[i])
+		o.Explain.addHydrate(time.Since(tHydrate), len(m))
 		if err != nil {
 			if e := legErr(o, s, err); e != nil {
 				return nil, e
@@ -790,6 +945,9 @@ func group(ctx context.Context, srcs []*source, o Opts, ranked []cand, k int) ([
 		}
 		seen[h.SessionID]++
 		h.Score = c.score
+		if o.Explain != nil {
+			h.Key, h.ck = srcs[c.src].key(c.id), ckey{c.src, c.id}
+		}
 		if c.found&1 != 0 {
 			h.Legs = append(h.Legs, "vector")
 		}
@@ -912,7 +1070,7 @@ func recordHits(ctx context.Context, src *source, recIDs []int64, byID map[int64
 // rank order: the record's chunk ids (scoped by the filters) or, when the
 // record has no chunk rows at all, the negative record id (a record-level
 // hit, scoped by the same filters through records/sessions/files/messages).
-func toolChunks(ctx context.Context, db *sql.DB, recs []int64, f filter) ([]int64, error) {
+func toolChunks(ctx context.Context, db *sql.DB, recs []int64, f filter) ([]int64, map[int64]int64, error) {
 	cte, cargs := allowedCTE(f)
 	seen := map[int64]bool{}
 	var uniq []int64
@@ -960,49 +1118,56 @@ func toolChunks(ctx context.Context, db *sql.DB, recs []int64, f filter) ([]int6
 		args := append(append([]any{}, cargs...), idArgs...)
 		rows, err := db.QueryContext(ctx, cte+`SELECT id, record_id FROM chunks WHERE record_id IN (`+ph+`)`+extra+` ORDER BY id`, args...)
 		if err != nil {
-			return nil, fmt.Errorf("tool fts chunks: %w", err)
+			return nil, nil, fmt.Errorf("tool fts chunks: %w", err)
 		}
 		for rows.Next() {
 			var id, rec int64
 			if err := rows.Scan(&id, &rec); err != nil {
 				rows.Close()
-				return nil, err
+				return nil, nil, err
 			}
 			byRec[rec] = append(byRec[rec], id)
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		rargsAll := append(append([]any{}, rargs...), idArgs...)
 		rrows, err := db.QueryContext(ctx, `SELECT r.id FROM records r`+rjoin+` WHERE r.superseded = 0`+rwhere+
 			` AND r.id IN (`+ph+`) AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.record_id = r.id)`, rargsAll...)
 		if err != nil {
-			return nil, fmt.Errorf("tool fts records: %w", err)
+			return nil, nil, fmt.Errorf("tool fts records: %w", err)
 		}
 		for rrows.Next() {
 			var id int64
 			if err := rrows.Scan(&id); err != nil {
 				rrows.Close()
-				return nil, err
+				return nil, nil, err
 			}
 			recLevel[id] = true
 		}
 		err = rrows.Err()
 		rrows.Close()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	var out []int64
+	recOf := map[int64]int64{} // candidate id -> the tool record it came through
 	for _, r := range uniq {
 		out = append(out, byRec[r]...)
+		for _, id := range byRec[r] {
+			if _, ok := recOf[id]; !ok {
+				recOf[id] = r
+			}
+		}
 		if recLevel[r] {
 			out = append(out, -r)
+			recOf[-r] = r
 		}
 	}
-	return out, nil
+	return out, recOf, nil
 }
 
 // exactScanMax is the largest profile (in chunks) searched by exact scan; it
@@ -1024,7 +1189,7 @@ var exactScanMax = 2000
 // ranked in Go by L2 distance (score 1-distance, as vecLeg). exact is false
 // when the KNN should be used instead. A source whose sessions carry no
 // profile column holds only its own profile (named s.name).
-func exactProfileLeg(ctx context.Context, s *source, profile string, v []float32, f filter) (out []cand, exact bool, err error) {
+func exactProfileLeg(ctx context.Context, s *source, profile string, v []float32, f filter, scanned *int) (out []cand, exact bool, err error) {
 	if !s.hasProfile {
 		return nil, false, nil // all of the source is s.name; KNN + label filter
 	}
@@ -1059,7 +1224,9 @@ func exactProfileLeg(ctx context.Context, s *source, profile string, v []float32
 	for _, id := range ids {
 		set[id] = true
 	}
-	out, err = rankVectors(ctx, s.db, v, 0, store.VecFilter{IDs: set})
+	var n int
+	out, n, err = rankVectorsN(ctx, s.db, v, 0, store.VecFilter{IDs: set})
+	*scanned += n
 	if err != nil {
 		return nil, false, fmt.Errorf("exact scan: %w", err)
 	}

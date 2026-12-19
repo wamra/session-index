@@ -17,16 +17,24 @@ import (
 // returns every row. Rows of another size are skipped. The ranking is exact:
 // every selected vector is compared, as vec0 did.
 func rankVectors(ctx context.Context, db *sql.DB, v []float32, n int, f store.VecFilter) ([]cand, error) {
+	out, _, err := rankVectorsN(ctx, db, v, n, f)
+	return out, err
+}
+
+// rankVectorsN is rankVectors that also reports how many vectors it compared.
+func rankVectorsN(ctx context.Context, db *sql.DB, v []float32, n int, f store.VecFilter) ([]cand, int, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer tx.Rollback()
 	h := &candHeap{}
+	scanned := 0
 	err = store.ScanVectors(ctx, tx, f, func(r *store.VecRow) error {
 		if len(r.Embedding) != 4*len(v) {
 			return nil
 		}
+		scanned++
 		d := l2sq(r.Embedding, v)
 		switch {
 		case n <= 0 || h.Len() < n:
@@ -38,7 +46,7 @@ func rankVectors(ctx context.Context, db *sql.DB, v []float32, n int, f store.Ve
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	items := *h
 	sort.Slice(items, func(i, j int) bool {
@@ -51,7 +59,7 @@ func rankVectors(ctx context.Context, db *sql.DB, v []float32, n int, f store.Ve
 	for i, it := range items {
 		out[i] = cand{id: it.id, score: 1 - math.Sqrt(it.d)}
 	}
-	return out, nil
+	return out, scanned, nil
 }
 
 // l2sq is the squared L2 distance between the little-endian float32 vector b

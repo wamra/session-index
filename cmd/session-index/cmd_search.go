@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/wamra/session-index/internal/restore"
 	"github.com/wamra/session-index/internal/search"
 	"github.com/wamra/session-index/internal/store"
+	"github.com/wamra/session-index/internal/vecmap"
 )
 
 type jsonHit struct {
@@ -33,6 +35,8 @@ type jsonHit struct {
 	Kind      string  `json:"kind"`
 	UUID      string  `json:"record_uuid,omitempty"`
 	Tag       string  `json:"tag,omitempty"`
+	// Key names the hit in the explanation; set only with --explain.
+	Key string `json:"key,omitempty"`
 }
 
 // roleMarker prefixes a recap hit.
@@ -127,6 +131,8 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	asJSON := fs.Bool("json", false, "print JSON")
 	profile := fs.String("profile", "", "only sessions of this profile")
 	perSession := fs.Int("per-session", 1, "hits kept per session (default 1: the best chunk; raise to see every place a token occurs in a session)")
+	explain := fs.Bool("explain", false, "with --json: add an explain object (stages, legs, raw scores, cosines); the search is not written to the metrics log")
+	explainTerms := fs.Bool("explain-terms", false, "with --explain: also embed each query term on its own and report its cosine to the hits")
 	oldest := fs.Bool("oldest", false, "order hits oldest first instead of best first (finds where a token first appeared; combine with --per-session and a large --k)")
 	var dbs repeatFlag
 	fs.Var(&dbs, "db", "extra archive database to search (repeatable)")
@@ -136,6 +142,14 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	}
 	if len(pos) == 0 {
 		fmt.Fprintln(errw, "search: QUERY is required")
+		return 2
+	}
+	if (*explain || *explainTerms) && !*asJSON {
+		fmt.Fprintln(errw, "search: --explain needs --json")
+		return 2
+	}
+	if *explainTerms && !*explain {
+		fmt.Fprintln(errw, "search: --explain-terms needs --explain")
 		return 2
 	}
 	st0, err := parseSince(*since, time.Now())
@@ -169,8 +183,9 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	}
 	// EffectiveVecDims reads the chunk_vec DDL when meta.vec_dims is not set
 	// (a read-only open cannot migrate an older archive).
-	fallback := false
+	fallback, ownDims, userMode := false, 0, *mode
 	if sd, derr := ownVecDims(st); derr == nil && sd > 0 && emb.Dims() > 0 && sd != emb.Dims() && *mode != "fts" {
+		ownDims = sd
 		me := &store.DimsMismatchError{Stored: sd, Config: emb.Dims()}
 		if *mode == "vector" {
 			fmt.Fprintf(errw, "search: %v (try --mode fts)\n", me)
@@ -182,11 +197,15 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 		mode = &m
 	}
 	asked, started, timing := *mode, time.Now(), search.Timing{}
+	var ex *search.Explain
+	if *explain {
+		ex = &search.Explain{}
+	}
 	hits, route, err := search.Run(context.Background(), st, emb, strings.Join(pos, " "), search.Opts{
 		Mode: *mode, K: *k, Since: st0, Project: *project, Role: *role, Kind: *kind, PerSession: *perSession, Oldest: *oldest,
 		Profile: *profile, Peers: peers, OwnName: ownName, OwnFingerprint: emb.Fingerprint(),
 		Warn:   func(m string) { fmt.Fprintf(errw, "search: warning: %s\n", m) },
-		Timing: &timing,
+		Timing: &timing, Explain: ex, ExplainTerms: *explainTerms,
 	})
 	if err != nil {
 		if errors.Is(err, provider.ErrAuth) {
@@ -201,13 +220,27 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	if fallback {
 		route = "fts-fallback"
 	}
-	logSearch(metricsFor(st, errw), asked, route, *k, time.Since(started), timing, hits)
+	if ex == nil { // an explained search is a test query: it stays out of the statistics
+		logSearch(metricsFor(st, errw), asked, route, *k, time.Since(started), timing, hits)
+	}
 	if *asJSON {
 		jh := make([]jsonHit, 0, len(hits))
 		for _, h := range hits {
-			jh = append(jh, jsonHit{h.SessionID, h.Profile, h.Project, h.Title, h.Score, h.Chunk, h.ChunkID, h.TS, h.Role, h.Kind, h.UUID, h.Tag})
+			jh = append(jh, jsonHit{h.SessionID, h.Profile, h.Project, h.Title, h.Score, h.Chunk, h.ChunkID, h.TS, h.Role, h.Kind, h.UUID, h.Tag, h.Key})
 		}
-		b, err := json.MarshalIndent(map[string]any{"hits": jh, "route": route}, "", "  ")
+		doc := map[string]any{"hits": jh, "route": route}
+		if ex != nil {
+			ex.Mode = userMode
+			if ex.Mode == "" {
+				ex.Mode = "auto"
+			}
+			if fallback {
+				ex.Route, ex.Reason = route, fmt.Sprintf("the archive stores %d-dimension vectors but %d are configured: vector leg skipped, full text instead", ownDims, emb.Dims())
+			}
+			placeOnMap(ex, st, errw)
+			doc["explain"] = ex
+		}
+		b, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {
 			fmt.Fprintf(errw, "search: %v\n", err)
 			return 1
@@ -457,4 +490,45 @@ func ownVecDims(st *store.Store) (int, error) {
 		return 0, nil
 	}
 	return store.EffectiveVecDims(st.DB())
+}
+
+// placeOnMap adds the position of the query and of the hits in the
+// two-dimensional map of `vectors`, when an export left its basis beside the
+// archive for this embedder; without one the explanation carries no xy and
+// nothing is computed.
+func placeOnMap(ex *search.Explain, st *store.Store, errw io.Writer) {
+	if st == nil {
+		return
+	}
+	dims := len(ex.QueryVec)
+	for _, v := range ex.HitVecs {
+		dims = len(v)
+		break
+	}
+	if dims == 0 {
+		return
+	}
+	fp, err := scalar(context.Background(), st.DB(), `SELECT value FROM meta WHERE key='embedder_fingerprint'`)
+	if err != nil {
+		return
+	}
+	b := vecmap.LoadBasis(st.Path(), fp, dims)
+	if b == nil {
+		return
+	}
+	xy := func(v []float32) []float64 {
+		if len(v) != dims {
+			return nil
+		}
+		out := make([]float64, b.Out())
+		b.Project(v, out)
+		for i := range out {
+			out[i] = math.Round(out[i]*1e5) / 1e5
+		}
+		return out[:2]
+	}
+	ex.QueryXY = xy(ex.QueryVec)
+	for i := range ex.Hits {
+		ex.Hits[i].XY = xy(ex.HitVecs[ex.Hits[i].Key])
+	}
 }
