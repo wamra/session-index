@@ -158,7 +158,9 @@ func runSummarize(st *store.Store, o summarize.Opts, model string, budget time.D
 	var capErr *summarize.ErrDailyCap
 	var backlog *summarize.ErrBacklog
 	switch {
-	case errors.Is(err, context.DeadlineExceeded):
+	// A budget that runs out while the database is being read surfaces as the
+	// driver's "interrupted", not as the deadline: the context says which it was.
+	case errors.Is(err, context.DeadlineExceeded), err != nil && budget > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded):
 		fmt.Fprintf(out, "summarize: stopped at the budget of %s; remaining items stay pending (run again, or --budget 0 for no limit)\n", budget)
 		return 0
 	case err == nil, errors.Is(err, context.Canceled):
