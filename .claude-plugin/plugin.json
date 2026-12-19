@@ -121,6 +121,13 @@
       "title": "Summary model",
       "description": "Model used for the summaries on local Ollama (saved as summarize.model).",
       "default": "gemma4:e4b"
+    },
+    "preset": {
+      "type": "string",
+      "title": "Capacity preset",
+      "description": "auto measures this machine. lite, standard and full set the defaults for summaries and time budgets. custom uses config.json only. A key set in config.json always wins.",
+      "options": ["auto", "lite", "standard", "full", "custom"],
+      "default": "auto"
     }
   }
 }
