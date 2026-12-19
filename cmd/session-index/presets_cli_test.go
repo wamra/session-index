@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,10 @@ func onMachine(t *testing.T, ramGiB uint64, cpus int) {
 func usePreset(t *testing.T, name string) {
 	t.Helper()
 	t.Setenv("SESSION_INDEX_PRESET", name)
+	t.Setenv("CLAUDE_PLUGIN_OPTION_PRESET", "")
+	old := presetSettingsFiles
+	presetSettingsFiles = func() []string { return nil } // never the real settings.json
+	t.Cleanup(func() { presetSettingsFiles = old })
 	t.Setenv("SESSION_INDEX_SUMMARIZE_BUDGET", "")
 }
 
@@ -147,4 +153,45 @@ func TestPresetBudgets(t *testing.T) {
 	t.Setenv("SESSION_INDEX_OLLAMA", fakeOllama(t).URL)
 	thenExit(t, whenRun(t, "sweep", "--embed"), 0)
 	thenStdoutHas(t, whenRun(t, "summarize", "--budget", "1ns"), "stopped at the budget of 1ns")
+}
+
+// settingsWith writes a Claude Code settings.json holding the plugin option
+// and makes it the file the binary reads, as a terminal run would.
+func settingsWith(t *testing.T, body string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	presetSettingsFiles = func() []string { return []string{p} }
+}
+
+const savedOption = `{"pluginConfigs":{"session-index@some-market":{"options":{"preset":"%s"}}}}`
+
+func TestPresetFromSavedPluginOptionInSettings(t *testing.T) {
+	onMachine(t, 64, 16) // auto would be full
+	useConfig(t, "")
+	usePreset(t, "")
+	settingsWith(t, fmt.Sprintf(savedOption, "lite"))
+	thenStdoutHas(t, whenRun(t, "config"), `"_preset": "lite [plugin option (settings.json)]"`)
+
+	// The plugin option in the environment beats the saved one.
+	t.Setenv("CLAUDE_PLUGIN_OPTION_PRESET", "standard")
+	thenStdoutHas(t, whenRun(t, "config"), `"_preset": "standard [plugin option]"`)
+
+	// The config.json key beats both.
+	useConfig(t, `{"preset":"full"}`)
+	thenStdoutHas(t, whenRun(t, "config"), `"_preset": "full [config.json]"`)
+}
+
+func TestPresetSavedOptionMalformedOrMissingFallsThroughToAuto(t *testing.T) {
+	onMachine(t, 8, 8) // lite
+	useConfig(t, "")
+	usePreset(t, "")
+	settingsWith(t, `{"pluginConfigs": [oops`)
+	thenStdoutHas(t, whenRun(t, "config"), `"_preset": "auto -> lite (8 GiB RAM, 8 CPUs)"`)
+	presetSettingsFiles = func() []string { return []string{filepath.Join(t.TempDir(), "none.json")} }
+	thenStdoutHas(t, whenRun(t, "config"), `"_preset": "auto -> lite (8 GiB RAM, 8 CPUs)"`)
+	settingsWith(t, `{"pluginConfigs":{"other@m":{"options":{"preset":"full"}}}}`)
+	thenStdoutHas(t, whenRun(t, "config"), `auto -> lite`)
 }

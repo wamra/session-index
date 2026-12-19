@@ -15,6 +15,7 @@ import (
 
 	"github.com/wamra/session-index/internal/config"
 	"github.com/wamra/session-index/internal/embed"
+	"github.com/wamra/session-index/internal/hooks"
 	"github.com/wamra/session-index/internal/ingest"
 	"github.com/wamra/session-index/internal/keys"
 	"github.com/wamra/session-index/internal/metrics"
@@ -72,6 +73,14 @@ func defaultRoot() string { return resolvedPaths().Root }
 // configPath is the config file location (SESSION_INDEX_CONFIG or
 // ~/.config/session-index/config.json).
 func configPath() string { return config.Path(homeDir(), os.Getenv) }
+
+// presetSettingsFiles are the Claude Code settings files the plugin's saved
+// "preset" option is read from (tests replace it).
+var presetSettingsFiles = func() []string { return pluginSettingsFiles(settingsPathDefault()) }
+
+func init() {
+	config.PluginOption = func(name string) string { return hooks.PluginOption(name, presetSettingsFiles()...) }
+}
 
 // loadConfig returns the effective (resolved, validated) configuration.
 func loadConfig() (config.Config, error) {

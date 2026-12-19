@@ -41,7 +41,18 @@ type Machine struct {
 }
 
 // Probe measures this machine. Tests replace it.
-var Probe = func() Machine { return Machine{RAMBytes: totalRAM(), CPUs: runtime.NumCPU()} }
+// RAM and CPU count honour a Linux container's cgroup limits.
+var Probe = func() Machine {
+	cpus := runtime.NumCPU()
+	if l := cpuLimit(); l > 0 && l < cpus {
+		cpus = l
+	}
+	return Machine{RAMBytes: totalRAM(), CPUs: cpus}
+}
+
+// PluginOption returns a saved plugin option (read-only) from Claude Code's
+// settings files, or "" when there is none. The command sets it; nil means none.
+var PluginOption func(name string) string
 
 // AutoPreset maps a machine to lite, standard or full.
 func AutoPreset(m Machine) string {
@@ -141,12 +152,14 @@ func ParsePreset(v string) (string, error) {
 func resolvePreset(c *Config, getenv func(string) string) error {
 	setting, src := PresetAuto, "default"
 	switch {
-	case getenv("SESSION_INDEX_PRESET") != "":
+	case strings.TrimSpace(getenv("SESSION_INDEX_PRESET")) != "":
 		setting, src = getenv("SESSION_INDEX_PRESET"), "env SESSION_INDEX_PRESET"
 	case strings.TrimSpace(c.Preset) != "":
 		setting, src = c.Preset, "config.json"
 	case strings.TrimSpace(getenv("CLAUDE_PLUGIN_OPTION_PRESET")) != "":
 		setting, src = getenv("CLAUDE_PLUGIN_OPTION_PRESET"), "plugin option"
+	case pluginOptionPreset() != "":
+		setting, src = pluginOptionPreset(), "plugin option (settings.json)"
 	}
 	setting, err := ParsePreset(setting)
 	if err != nil {
@@ -161,6 +174,13 @@ func resolvePreset(c *Config, getenv func(string) string) error {
 	c.Active = presetNamed(name)
 	c.Active.Setting, c.Active.Source, c.Active.Machine = setting, src, m
 	return nil
+}
+
+func pluginOptionPreset() string {
+	if PluginOption == nil {
+		return ""
+	}
+	return strings.TrimSpace(PluginOption("preset"))
 }
 
 // applyPreset fills the values only the preset layer knows about, where the

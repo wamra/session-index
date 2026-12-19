@@ -99,3 +99,24 @@ func TestEnabledPluginsAndHasHook(t *testing.T) {
 		t.Fatalf("HasHook a=%v b=%v", HasHook(a), HasHook(b))
 	}
 }
+
+func TestPluginOptionReadsSavedValueReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	user, proj, bad := filepath.Join(dir, "user.json"), filepath.Join(dir, "proj.json"), filepath.Join(dir, "bad.json")
+	os.WriteFile(user, []byte(`{"pluginConfigs":{"session-index@m":{"options":{"preset":"lite"}},"other@m":{"options":{"preset":"full"}}}}`), 0o644)
+	os.WriteFile(proj, []byte(`{"pluginConfigs":{"session-index@m2":{"options":{"preset":"standard"}}}}`), 0o644)
+	os.WriteFile(bad, []byte(`{nope`), 0o644)
+	before, _ := os.ReadFile(user)
+	if got := PluginOption("preset", user); got != "lite" {
+		t.Fatalf("user file: %q", got)
+	}
+	if got := PluginOption("preset", user, bad, filepath.Join(dir, "missing.json"), proj); got != "standard" {
+		t.Fatalf("later file should win: %q", got)
+	}
+	if got := PluginOption("nothing", user); got != "" {
+		t.Fatalf("%q", got)
+	}
+	if after, _ := os.ReadFile(user); string(after) != string(before) {
+		t.Fatal("settings file changed")
+	}
+}

@@ -158,3 +158,40 @@ func EnabledPlugins(settingsPaths ...string) []string {
 	}
 	return out
 }
+
+// PluginOption returns the value the user saved for a session-index plugin
+// option in the "pluginConfigs" of the settings files (later files override
+// earlier ones), or "" when none is saved. The entry is keyed by the plugin id
+// ("session-index@<marketplace>"; the marketplace is not known here, so any key
+// with that prefix, or plain "session-index", counts). It only reads: a missing
+// or malformed file is skipped.
+func PluginOption(name string, settingsPaths ...string) string {
+	val := ""
+	for _, sp := range settingsPaths {
+		b, err := os.ReadFile(sp)
+		if err != nil {
+			continue
+		}
+		var root struct {
+			Configs map[string]struct {
+				Options map[string]any `json:"options"`
+			} `json:"pluginConfigs"`
+		}
+		if json.Unmarshal(b, &root) != nil {
+			continue
+		}
+		keys := make([]string, 0, len(root.Configs))
+		for k := range root.Configs {
+			if k == "session-index" || strings.HasPrefix(k, PluginPrefix) {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if v, ok := root.Configs[k].Options[name].(string); ok && strings.TrimSpace(v) != "" {
+				val = v
+			}
+		}
+	}
+	return val
+}

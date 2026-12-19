@@ -180,3 +180,23 @@ func TestRealProbeReadsRAM(t *testing.T) {
 		t.Fatal("no CPUs")
 	}
 }
+
+func TestSavedPluginOptionOrderAndTrim(t *testing.T) {
+	old := PluginOption
+	t.Cleanup(func() { PluginOption = old })
+	PluginOption = func(string) string { return " full " }
+	c := loadWith(t, `{}`, nil)
+	if c.Active.Name != PresetFull || c.Active.Source != "plugin option (settings.json)" {
+		t.Fatalf("%+v", c.Active)
+	}
+	// Below the plugin option in the environment, above auto.
+	c = loadWith(t, `{}`, map[string]string{"CLAUDE_PLUGIN_OPTION_PRESET": "lite"})
+	if c.Active.Name != PresetLite {
+		t.Fatal(c.Active.Name)
+	}
+	// A blank SESSION_INDEX_PRESET is unset, not an error.
+	c = loadWith(t, `{}`, map[string]string{"SESSION_INDEX_PRESET": "  "})
+	if c.Active.Name != PresetFull {
+		t.Fatal(c.Active.Name)
+	}
+}
