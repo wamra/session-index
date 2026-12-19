@@ -13,6 +13,12 @@ import (
 )
 
 func cmdEmbed(args []string, out, errw io.Writer) int {
+	sig, stop := signalContext()
+	defer stop()
+	return interrupted(sig, embedRun(sig, args, out, errw))
+}
+
+func embedRun(sig context.Context, args []string, out, errw io.Writer) int {
 	fs := newFlags("embed", errw)
 	batch := fs.Int("batch", 128, "chunks per embedding request")
 	max := fs.Int("max", 0, "stop after about N chunks (0 = all pending)")
@@ -26,7 +32,7 @@ func cmdEmbed(args []string, out, errw io.Writer) int {
 		return 1
 	}
 	defer closeWriter(st, errw)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(sig)
 	defer cancel()
 	// Before the drain, so the recap chunks it adds are embedded in this run.
 	enrich(ctx, st, out, errw)
@@ -62,10 +68,10 @@ func cmdEmbed(args []string, out, errw io.Writer) int {
 	}
 	if *sumBudget > 0 && code == 0 {
 		// Hook-spawned: tolerate an unreachable Ollama, then embed what was written.
-		runSummarize(st, summarize.Opts{Parallel: defaultSummarizeParallel, Backlog: embedBacklog(st)}, "", *sumBudget, false, out, errw)
-		drainLocked(context.Background(), st, b, false, out, errw)
+		runSummarize(sig, st, summarize.Opts{Parallel: defaultSummarizeParallel, Backlog: embedBacklog(st)}, "", *sumBudget, false, out, errw)
+		drainLocked(sig, st, b, false, out, errw)
 	}
-	if n, err := embed.ChunksPending(context.Background(), st); err == nil && code == 0 {
+	if n, err := embed.ChunksPending(context.WithoutCancel(sig), st); err == nil && code == 0 {
 		fmt.Fprintf(out, "%d chunks pending\n", n)
 	}
 	return code

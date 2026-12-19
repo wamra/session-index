@@ -19,6 +19,12 @@ import (
 )
 
 func cmdSummarize(args []string, out, errw io.Writer) int {
+	sig, stop := signalContext()
+	defer stop()
+	return interrupted(sig, summarizeRun(sig, args, out, errw))
+}
+
+func summarizeRun(sig context.Context, args []string, out, errw io.Writer) int {
 	fs := newFlags("summarize", errw)
 	maxN := fs.Int("max", 0, "stop after about N summaries (0 = all pending)")
 	budget := fs.Duration("budget", manualSummarizeBudget(), "stop after this long (0 = no limit)")
@@ -56,14 +62,14 @@ func cmdSummarize(args []string, out, errw io.Writer) int {
 		if len(pos) == 1 {
 			reason = pos[0]
 		}
-		n, err := summarize.RetryFailed(context.Background(), st.DB(), reason)
+		n, err := summarize.RetryFailed(sig, st.DB(), reason)
 		if err != nil {
 			fmt.Fprintf(errw, "summarize: retry-failed: %v\n", err)
 			return 1
 		}
 		fmt.Fprintf(out, "retry-failed: removed %d parked failures\n", n)
 	}
-	if _, err := ingest.BackfillExtras(context.Background(), st); err != nil {
+	if _, err := ingest.BackfillExtras(sig, st); err != nil {
 		fmt.Fprintf(errw, "summarize: backfill: %v\n", err)
 		return 1
 	}
@@ -71,7 +77,7 @@ func cmdSummarize(args []string, out, errw io.Writer) int {
 	if !*ignoreBacklog {
 		o.Backlog = embedBacklog(st)
 	}
-	return runSummarize(st, o, *model, *budget, true, out, errw)
+	return runSummarize(sig, st, o, *model, *budget, true, out, errw)
 }
 
 // manualSummarizeBudget bounds a `summarize` run that names no --budget, so a
@@ -101,7 +107,7 @@ const defaultSummarizeParallel = 1
 // runSummarize takes summarize.lock, runs the queue and reports. With strict
 // false (hook and sweep contexts) an unreachable provider is not an error.
 // A non-empty model overrides the configured summarize.model.
-func runSummarize(st *store.Store, o summarize.Opts, model string, budget time.Duration, strict bool, out, errw io.Writer) int {
+func runSummarize(sig context.Context, st *store.Store, o summarize.Opts, model string, budget time.Duration, strict bool, out, errw io.Writer) int {
 	cfg, err := loadConfig()
 	if err != nil {
 		fmt.Fprintf(errw, "summarize: %v\n", err)
@@ -144,7 +150,7 @@ func runSummarize(st *store.Store, o summarize.Opts, model string, budget time.D
 		return 1
 	}
 	defer lk.Release()
-	ctx := context.Background()
+	ctx := sig
 	if budget > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, budget)

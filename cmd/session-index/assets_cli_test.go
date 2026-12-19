@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -175,7 +176,7 @@ func TestCLISummarizeOllamaDownAndLock(t *testing.T) {
 		t.Fatalf("parked %d", n)
 	}
 	// the hook-style (non-strict) path exits 0
-	if c := runSummarize(st, summarizeOptsForTest(), "gemma4:e4b", time.Second, false, os.Stdout, os.Stderr); c != 0 {
+	if c := runSummarize(context.Background(), st, summarizeOptsForTest(), "gemma4:e4b", time.Second, false, os.Stdout, os.Stderr); c != 0 {
 		t.Fatalf("non-strict code %d", c)
 	}
 	st.Close()

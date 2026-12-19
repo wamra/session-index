@@ -270,6 +270,12 @@ func hookBudgetEnv() []string {
 }
 
 func cmdSweep(args []string, out, errw io.Writer) int {
+	sig, stop := signalContext()
+	defer stop()
+	return interrupted(sig, sweepRun(sig, args, out, errw))
+}
+
+func sweepRun(sig context.Context, args []string, out, errw io.Writer) int {
 	fs := newFlags("sweep", errw)
 	root := fs.String("root", defaultRoot(), "transcripts root")
 	profileFlag := fs.String("profile", "", "profile name for --root (default: this machine's profile)")
@@ -324,7 +330,7 @@ func cmdSweep(args []string, out, errw io.Writer) int {
 	}
 	warnCloudOnce(st.Path(), errw)
 	defer closeWriter(st, errw)
-	ctx := context.Background()
+	ctx := sig
 	var total ingest.Summary
 	for _, t := range targets {
 		sum, err := ingest.Sweep(ctx, st, t.root, t.name)
@@ -371,6 +377,12 @@ func enrich(ctx context.Context, st *store.Store, out, errw io.Writer) {
 }
 
 func cmdBackfill(args []string, out, errw io.Writer) int {
+	sig, stop := signalContext()
+	defer stop()
+	return interrupted(sig, backfillRun(sig, args, out, errw))
+}
+
+func backfillRun(sig context.Context, args []string, out, errw io.Writer) int {
 	fs := newFlags("backfill", errw)
 	root := fs.String("root", defaultRoot(), "transcripts root")
 	emb := fs.Bool("embed", false, "embed pending chunks after archiving")
@@ -388,7 +400,7 @@ func cmdBackfill(args []string, out, errw io.Writer) int {
 		return 1
 	}
 	defer closeWriter(st, errw)
-	ctx := context.Background()
+	ctx := sig
 	sum, err := ingest.Sweep(ctx, st, *root, *profile) // archiving is never cut off by the embed deadline
 	if err != nil {
 		fmt.Fprintf(errw, "backfill: %v\n", err)
