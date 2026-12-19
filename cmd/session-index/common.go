@@ -493,7 +493,47 @@ func drainReport(ctx context.Context, st *store.Store, batch int, strict bool, o
 
 // drainLocked is drainReport that also reports whether another process held
 // the embed lock (in which case nothing is printed).
+//
+// What the run complained about is kept beside the archive (embed.last), so
+// status can name the failure of a background run nobody watched; a run
+// without complaints removes it.
 func drainLocked(ctx context.Context, st *store.Store, batch int, strict bool, out, errw io.Writer) (code int, locked bool) {
+	var said strings.Builder
+	code, locked = drainOnce(ctx, st, batch, strict, out, io.MultiWriter(errw, &said))
+	if !locked {
+		noteEmbedRun(st.Path(), strings.TrimSpace(said.String()))
+	}
+	return code, locked
+}
+
+// embedLastPath is where the last embed run's complaint is kept.
+func embedLastPath(dbPath string) string {
+	return filepath.Join(filepath.Dir(dbPath), "embed.last")
+}
+
+// noteEmbedRun records what an embed run complained about ("" removes the note).
+func noteEmbedRun(dbPath, complaint string) {
+	p := embedLastPath(dbPath)
+	if complaint == "" {
+		os.Remove(p)
+		return
+	}
+	line, _, _ := strings.Cut(complaint, "\n")
+	_ = os.WriteFile(p, []byte(time.Now().UTC().Format(time.RFC3339)+"\t"+line+"\n"), 0o600)
+}
+
+// lastEmbedComplaint reads the note noteEmbedRun left: when the run ended and
+// what it said. ok is false when the last run had nothing to complain about.
+func lastEmbedComplaint(dbPath string) (when, what string, ok bool) {
+	b, err := os.ReadFile(embedLastPath(dbPath))
+	if err != nil {
+		return "", "", false
+	}
+	when, what, ok = strings.Cut(strings.TrimSpace(string(b)), "\t")
+	return when, what, ok && what != ""
+}
+
+func drainOnce(ctx context.Context, st *store.Store, batch int, strict bool, out, errw io.Writer) (code int, locked bool) {
 	cfg, err := loadConfig()
 	if err != nil {
 		fmt.Fprintf(errw, "embed: %v\n", err)

@@ -62,3 +62,43 @@ func TestStatusWithoutArchive(t *testing.T) {
 		t.Fatalf("no archive must fail with a message: %d %q", code, e)
 	}
 }
+
+// A background embed that fails is silent, so it leaves its outcome beside the
+// archive and status repeats it next to the count of chunks still waiting; a
+// run that works clears it.
+func TestStatusNamesTheLastFailedEmbed(t *testing.T) {
+	seedRoot(t)
+	t.Setenv("SESSION_INDEX_OLLAMA", "http://127.0.0.1:1")
+	if code, _, e := runCLI(t, "sweep"); code != 0 {
+		t.Fatalf("sweep %d %s", code, e)
+	}
+	attention := func() string {
+		t.Helper()
+		_, out, _ := runCLI(t, "status", "--json")
+		var doc statusDoc
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatalf("not JSON: %v\n%s", err, out)
+		}
+		var b strings.Builder
+		for _, a := range doc.Indexes[0].Attention {
+			b.WriteString(a.Text + "\n")
+		}
+		return b.String()
+	}
+	if a := attention(); strings.Contains(a, "last embed run") {
+		t.Fatalf("a failure is named before any embed ran:\n%s", a)
+	}
+	if code, _, _ := runCLI(t, "embed"); code != 1 {
+		t.Fatalf("embed against a dead server: exit %d", code)
+	}
+	if a := attention(); !strings.Contains(a, "The last embed run") || !strings.Contains(a, "ollama unreachable at http://127.0.0.1:1") {
+		t.Fatalf("the failed embed is not named:\n%s", a)
+	}
+	t.Setenv("SESSION_INDEX_OLLAMA", fakeOllama(t).URL)
+	if code, _, e := runCLI(t, "embed"); code != 0 {
+		t.Fatalf("embed %d %s", code, e)
+	}
+	if a := attention(); strings.Contains(a, "last embed run") {
+		t.Fatalf("a failure is still named after a good run:\n%s", a)
+	}
+}

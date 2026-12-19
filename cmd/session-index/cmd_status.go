@@ -201,6 +201,9 @@ func archiveStatus(ctx context.Context, st *store.Store, detail bool) (statusInd
 
 	if embFailed > 0 || chunks-embedded-embFailed > 0 {
 		ix.Attention = append(ix.Attention, statusAttention{"medium", fmt.Sprintf("%d chunks are not embedded yet, %d failed.", chunks-embedded-embFailed, embFailed), "session-index embed"})
+		if when, what, ok := lastEmbedComplaint(st.Path()); ok {
+			ix.Attention = append(ix.Attention, statusAttention{"medium", fmt.Sprintf("The last embed run (%s) said: %s", when, what), "session-index embed"})
+		}
 	}
 	if c.Failed > 0 {
 		ix.Attention = append(ix.Attention, statusAttention{"low", fmt.Sprintf("%d summaries failed.", c.Failed), "session-index summarize --retry-failed"})
