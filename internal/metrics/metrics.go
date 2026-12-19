@@ -30,8 +30,9 @@ import (
 	"time"
 )
 
-// FileName is the log's name inside the index folder.
-const FileName = "metrics.jsonl"
+// FileName is the log's name inside the index folder. A tool whose index
+// folder is shared with another index sets its own name before the first use.
+var FileName = "metrics.jsonl"
 
 // maxBytes is the size at which the older half of the log is dropped.
 var maxBytes int64 = 4 << 20
