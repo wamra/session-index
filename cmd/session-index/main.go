@@ -64,6 +64,7 @@ func init() {
 		"rebuild-derived": {cmdRebuildDerived, "rebuild-derived"},
 		"rebuild-extras":  {cmdRebuildExtras, "rebuild-extras"},
 		"version":         {cmdVersion, "version"},
+		"vectors":         {cmdVectors, "vectors --json [--limit 20000] [--dims 2]"},
 		"config":          {cmdConfig, "config [--json] [init [--force] | set KEY=VALUE...]"},
 		"encrypt":         {cmdEncrypt, "encrypt [--wait 30s] [--recover]"},
 		"decrypt":         {cmdDecrypt, "decrypt [--wait 30s] [--recover]"},
