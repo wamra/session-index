@@ -14,6 +14,7 @@ import (
 func cmdConfig(args []string, out, errw io.Writer) int {
 	fs := newFlags("config", errw)
 	force := fs.Bool("force", false, "init: overwrite an existing config file")
+	asJSON := fs.Bool("json", false, "print the config/1 JSON: effective values and the settable keys")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return 2
@@ -33,6 +34,15 @@ func cmdConfig(args []string, out, errw io.Writer) int {
 		if err := c.Resolved().Validate(); err != nil {
 			fmt.Fprintf(errw, "config: %v\n", err)
 			return 1
+		}
+		if *asJSON {
+			b, err := configJSON(c, path, src, os.Getenv)
+			if err != nil {
+				fmt.Fprintf(errw, "config: %v\n", err)
+				return 1
+			}
+			fmt.Fprintln(out, string(b))
+			return 0
 		}
 		out.Write(config.Effective(c, src, os.Getenv))
 		return 0
