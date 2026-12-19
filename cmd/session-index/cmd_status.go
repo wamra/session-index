@@ -65,6 +65,8 @@ type statusIndex struct {
 	Counts    map[string]int64  `json:"counts"`
 	Checks    []statusCheck     `json:"checks"`
 	Attention []statusAttention `json:"attention"`
+	// Running lists the jobs that hold a run lock of the archive (see status_running.go).
+	Running []statusRunning `json:"running"`
 	// Models and Search say how the index's models and its search perform (see status_models.go).
 	Models []statusModel        `json:"models,omitempty"`
 	Search *metrics.SearchStats `json:"search,omitempty"`
@@ -139,7 +141,7 @@ func printStatus(out io.Writer, doc statusDoc) {
 func archiveStatus(ctx context.Context, st *store.Store, detail bool) (statusIndex, error) {
 	db := st.DB()
 	ix := statusIndex{ID: "archive", Kind: "sessions", Path: st.Path(), SizeBytes: dbSize(st.Path()), Counts: map[string]int64{},
-		Checks: []statusCheck{}, Attention: []statusAttention{}}
+		Checks: []statusCheck{}, Attention: []statusAttention{}, Running: runningJobs(st.Path())}
 	n := func(q string) int64 {
 		var v sql.NullInt64
 		if err := db.QueryRowContext(ctx, q).Scan(&v); err != nil {
