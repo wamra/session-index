@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wamra/session-index/internal/embed"
 	"github.com/wamra/session-index/internal/ingest"
 	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/provider"
@@ -18,7 +19,8 @@ import (
 func cmdSummarize(args []string, out, errw io.Writer) int {
 	fs := newFlags("summarize", errw)
 	maxN := fs.Int("max", 0, "stop after about N summaries (0 = all pending)")
-	budget := fs.Duration("budget", 0, "stop after this long (0 = no limit)")
+	budget := fs.Duration("budget", defaultSummarizeBudget, "stop after this long (0 = no limit)")
+	ignoreBacklog := fs.Bool("ignore-backlog", false, "summarize even while chunks are waiting to be embedded")
 	model := fs.String("model", "", "summarizer model (default: summarize.model from the config)")
 	parallel := fs.Int("parallel", defaultSummarizeParallel, "concurrent requests")
 	kinds := fs.String("kind", "", "restrict to tool, change or asset (comma separated; default all)")
@@ -63,7 +65,21 @@ func cmdSummarize(args []string, out, errw io.Writer) int {
 		fmt.Fprintf(errw, "summarize: backfill: %v\n", err)
 		return 1
 	}
-	return runSummarize(st, summarize.Opts{Max: *maxN, Parallel: *parallel, Kinds: ks}, *model, *budget, true, out, errw)
+	o := summarize.Opts{Max: *maxN, Parallel: *parallel, Kinds: ks}
+	if !*ignoreBacklog {
+		o.Backlog = embedBacklog(st)
+	}
+	return runSummarize(st, o, *model, *budget, true, out, errw)
+}
+
+// defaultSummarizeBudget bounds a `summarize` run that names no --budget, so
+// a forgotten run cannot hold the model server for hours.
+const defaultSummarizeBudget = 10 * time.Minute
+
+// embedBacklog is summarize.Opts.Backlog: embedding comes before summarizing,
+// so a run stops while transcript chunks are waiting for their vectors.
+func embedBacklog(st *store.Store) func(context.Context) (int, error) {
+	return func(ctx context.Context) (int, error) { return embed.SourcePending(ctx, st) }
 }
 
 // defaultSummarizeParallel is the measured best concurrency.
@@ -127,8 +143,15 @@ func runSummarize(st *store.Store, o summarize.Opts, model string, budget time.D
 	fmt.Fprintf(out, "summarized %d items (%d failed) in %s: %.2f items/s (parallel %d, model %s)\n",
 		stats.Done, stats.Failed, el.Round(10*time.Millisecond), rate, max(o.Parallel, 1), sum.Fingerprint())
 	var capErr *summarize.ErrDailyCap
+	var backlog *summarize.ErrBacklog
 	switch {
-	case err == nil, errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	case errors.Is(err, context.DeadlineExceeded):
+		fmt.Fprintf(out, "summarize: stopped at the budget of %s; remaining items stay pending (run again, or --budget 0 for no limit)\n", budget)
+		return 0
+	case err == nil, errors.Is(err, context.Canceled):
+		return 0
+	case errors.As(err, &backlog):
+		fmt.Fprintf(out, "summarize: stopped, %v; embedding comes first (run `session-index embed`, or pass --ignore-backlog)\n", backlog)
 		return 0
 	case errors.As(err, &capErr):
 		fmt.Fprintf(out, "summarize: %v (summarize.max_items_per_day)\n", capErr)

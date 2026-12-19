@@ -35,6 +35,15 @@ func ChunksPending(ctx context.Context, st *store.Store) (int, error) {
 	return n, err
 }
 
+// SourcePending counts pending chunks that came from the transcripts: every
+// pending chunk except the ones a summary produced (kinds "summary" and
+// "filechange"). It is the backlog that summarizing must wait for.
+func SourcePending(ctx context.Context, st *store.Store) (int, error) {
+	var n int
+	err := st.DB().QueryRowContext(ctx, `SELECT count(*) FROM chunks WHERE embedded_at IS NULL AND COALESCE(kind,'') NOT IN ('summary','filechange')`).Scan(&n)
+	return n, err
+}
+
 // Drain embeds all pending chunks and returns how many were embedded.
 // It refuses with ErrFingerprintMismatch unless meta.embedder_fingerprint
 // equals c.Fingerprint() (the pre-provider fingerprint counts as its

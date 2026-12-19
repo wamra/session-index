@@ -62,7 +62,7 @@ func cmdEmbed(args []string, out, errw io.Writer) int {
 	}
 	if *sumBudget > 0 && code == 0 {
 		// Hook-spawned: tolerate an unreachable Ollama, then embed what was written.
-		runSummarize(st, summarize.Opts{Parallel: defaultSummarizeParallel}, "", *sumBudget, false, out, errw)
+		runSummarize(st, summarize.Opts{Parallel: defaultSummarizeParallel, Backlog: embedBacklog(st)}, "", *sumBudget, false, out, errw)
 		drainLocked(context.Background(), st, b, false, out, errw)
 	}
 	if n, err := embed.ChunksPending(context.Background(), st); err == nil && code == 0 {

@@ -157,16 +157,16 @@ func TestCLISummarizeFlagsKindsAndUnreachable(t *testing.T) {
 		thenExit(t, r, 2)
 		thenStderrHas(t, r, "summarize: usage: summarize [flags] [--retry-failed [REASON]]")
 	}
-	r := whenRun(t, "summarize", "--kind", "tool,bogus")
+	r := whenRun(t, "summarize", "--ignore-backlog", "--kind", "tool,bogus")
 	thenExit(t, r, 2)
 	thenStderrHas(t, r, `summarize: unknown --kind "bogus" (tool, change, asset)`)
-	thenExit(t, whenRun(t, "summarize", "--max", "x"), 2)
+	thenExit(t, whenRun(t, "summarize", "--ignore-backlog", "--max", "x"), 2)
 	if n := countOf(t, `SELECT count(*) FROM summaries`); n != 0 {
 		t.Fatalf("%d summaries written by refused runs", n)
 	}
 
 	t.Setenv("SESSION_INDEX_OLLAMA", "http://127.0.0.1:1")
-	r = whenRun(t, "summarize", "--kind", "change")
+	r = whenRun(t, "summarize", "--ignore-backlog", "--kind", "change")
 	thenExit(t, r, 1)
 	thenStderrHas(t, r, "summarize: ollama unreachable at http://127.0.0.1:1", "remaining items stay pending")
 	if n := countOf(t, `SELECT count(*) FROM summaries`); n != 0 {
@@ -174,7 +174,7 @@ func TestCLISummarizeFlagsKindsAndUnreachable(t *testing.T) {
 	}
 
 	t.Setenv("SESSION_INDEX_OLLAMA", srv.URL)
-	r = whenRun(t, "summarize", "--kind", " change , ", "--budget", "1m", "--parallel", "2")
+	r = whenRun(t, "summarize", "--ignore-backlog", "--kind", " change , ", "--budget", "1m", "--parallel", "2")
 	thenExit(t, r, 0)
 	thenStdoutHas(t, r, "summarized 1 items (0 failed)", "(parallel 2, model ollama:")
 	// The file change is summarized (the fake answers a file change with this
@@ -191,4 +191,48 @@ func TestCLISummarizeFlagsKindsAndUnreachable(t *testing.T) {
 	if n := countOf(t, `SELECT count(*) FROM summaries WHERE change_id IS NULL`); n != 0 {
 		t.Fatalf("%d summaries of other kinds under --kind change", n)
 	}
+}
+
+// Embedding comes before summarizing: while transcript chunks wait for their
+// vectors, summarize writes nothing and says why; after the drain it runs, and
+// the chunks its own summaries add do not stop it.
+func TestCLISummarizeWaitsForTheEmbedBacklog(t *testing.T) {
+	seedAssetsFixture(t)
+	t.Setenv("SESSION_INDEX_OLLAMA", fakeOllama(t).URL)
+	thenExit(t, whenRun(t, "sweep"), 0)
+	waiting := countOf(t, `SELECT count(*) FROM chunks WHERE embedded_at IS NULL`)
+	if waiting == 0 {
+		t.Fatal("the fixture left nothing to embed")
+	}
+
+	r := whenRun(t, "summarize")
+	thenExit(t, r, 0)
+	thenStdoutHas(t, r, "summarized 0 items (0 failed)",
+		fmt.Sprintf("summarize: stopped, %d chunks are waiting to be embedded; embedding comes first (run `session-index embed`, or pass --ignore-backlog)", waiting))
+	if n := countOf(t, `SELECT count(*) FROM summaries`); n != 0 {
+		t.Fatalf("%d summaries written ahead of the embed backlog", n)
+	}
+
+	thenExit(t, whenRun(t, "embed"), 0)
+	r = whenRun(t, "summarize")
+	thenExit(t, r, 0)
+	done := countOf(t, `SELECT count(*) FROM summaries WHERE text<>'' AND model NOT LIKE 'failed:%'`)
+	if done < 2 {
+		t.Fatalf("%d summaries after the drain; the run stopped at its own summary chunks:\n%s\n%s", done, r.out, r.err)
+	}
+	thenStdoutHas(t, r, fmt.Sprintf("summarized %d items (0 failed)", done))
+}
+
+// A summarize run is bounded: ten minutes unless --budget says otherwise, and
+// a run that stops at its budget says so.
+func TestCLISummarizeBudgetStopsAndSaysSo(t *testing.T) {
+	if defaultSummarizeBudget != 10*time.Minute {
+		t.Fatalf("default budget %s", defaultSummarizeBudget)
+	}
+	seedAssetsFixture(t)
+	t.Setenv("SESSION_INDEX_OLLAMA", fakeOllama(t).URL)
+	thenExit(t, whenRun(t, "sweep", "--embed"), 0)
+	r := whenRun(t, "summarize", "--budget", "1ns")
+	thenExit(t, r, 0)
+	thenStdoutHas(t, r, "summarize: stopped at the budget of 1ns; remaining items stay pending (run again, or --budget 0 for no limit)")
 }

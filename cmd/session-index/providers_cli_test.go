@@ -222,7 +222,7 @@ func TestCLISummarizeThroughOpenAIAndDisabled(t *testing.T) {
 	if code, _, e := runCLI(t, "sweep"); code != 0 {
 		t.Fatalf("sweep %s", e)
 	}
-	code, out, e := runCLI(t, "summarize")
+	code, out, e := runCLI(t, "summarize", "--ignore-backlog")
 	if code != 0 || !strings.Contains(out, "summarized 1 items") || !strings.Contains(out, "model openai:chat-model") {
 		t.Fatalf("summarize %d %q %q", code, out, e)
 	}
@@ -233,7 +233,7 @@ func TestCLISummarizeThroughOpenAIAndDisabled(t *testing.T) {
 		t.Fatalf("summaries.model = %q (%v)", model, err)
 	}
 	useConfig(t, fmt.Sprintf(`{"embed":{"provider":"openai","base_url":%q,"model":"emb-model"},"summarize":{"enabled":false}}`, srv.URL))
-	code, out, e = runCLI(t, "summarize")
+	code, out, e = runCLI(t, "summarize", "--ignore-backlog")
 	if code != 0 || !strings.Contains(e, "disabled") || strings.Contains(out, "summarized") {
 		t.Fatalf("disabled: %d %q %q", code, out, e)
 	}
@@ -303,7 +303,7 @@ func TestCLISummarizeAuthFailureExitsOne(t *testing.T) {
 	if code, _, e := runCLI(t, "sweep"); code != 0 {
 		t.Fatalf("sweep %s", e)
 	}
-	code, _, e := runCLI(t, "summarize")
+	code, _, e := runCLI(t, "summarize", "--ignore-backlog")
 	if code != 1 || !strings.Contains(e, "authentication failed (HTTP 401) for openai at "+srv.URL+"; check SA_TEST_KEY (set)") {
 		t.Fatalf("%d %q", code, e)
 	}
@@ -472,17 +472,17 @@ func TestCLISummarizeRetryFailed(t *testing.T) {
 	if code, _, e := runCLI(t, "sweep"); code != 0 {
 		t.Fatalf("sweep %s", e)
 	}
-	if code, out, e := runCLI(t, "summarize"); code != 0 || !strings.Contains(out, "(3 failed)") {
+	if code, out, e := runCLI(t, "summarize", "--ignore-backlog"); code != 0 || !strings.Contains(out, "(3 failed)") {
 		t.Fatalf("%d %q %q", code, out, e)
 	}
-	if code, out, e := runCLI(t, "summarize"); code != 0 || !strings.Contains(out, "summarized 0 items") {
+	if code, out, e := runCLI(t, "summarize", "--ignore-backlog"); code != 0 || !strings.Contains(out, "summarized 0 items") {
 		t.Fatalf("parked items retried: %d %q %q", code, out, e)
 	}
-	code, out, e := runCLI(t, "summarize", "--retry-failed", "http 400")
+	code, out, e := runCLI(t, "summarize", "--ignore-backlog", "--retry-failed", "http 400")
 	if code != 0 || !strings.Contains(out, "retry-failed: removed 3 parked failures") || !strings.Contains(out, "(3 failed)") {
 		t.Fatalf("%d %q %q", code, out, e)
 	}
-	if code, _, _ := runCLI(t, "summarize", "extra-arg"); code != 2 {
+	if code, _, _ := runCLI(t, "summarize", "--ignore-backlog", "extra-arg"); code != 2 {
 		t.Fatal("stray argument accepted")
 	}
 }
@@ -495,12 +495,12 @@ func TestCLISummarizeDailyCapStopsExitsZeroAndDoctorShowsUsage(t *testing.T) {
 	if code, _, e := runCLI(t, "sweep"); code != 0 {
 		t.Fatalf("sweep %s", e)
 	}
-	code, out, e := runCLI(t, "summarize")
+	code, out, e := runCLI(t, "summarize", "--ignore-backlog")
 	if code != 0 || !strings.Contains(out, "summarized 1 items") || !strings.Contains(out, "daily cap reached: 1 of 1 summaries today") || !strings.Contains(out, "remaining items stay pending") {
 		t.Fatalf("first run %d %q %q", code, out, e)
 	}
 	pending := countOf(t, `SELECT count(*) FROM tool_outputs`)
-	code, out, e = runCLI(t, "summarize")
+	code, out, e = runCLI(t, "summarize", "--ignore-backlog")
 	if code != 0 || !strings.Contains(out, "summarized 0 items") || !strings.Contains(out, "daily cap reached") {
 		t.Fatalf("second run %d %q %q", code, out, e)
 	}
@@ -533,7 +533,7 @@ func TestCLISummarizeKindsFromConfig(t *testing.T) {
 		t.Fatalf("sweep %s", e)
 	}
 	toolsBefore := countOf(t, `SELECT count(*) FROM summaries WHERE record_id IS NOT NULL`)
-	if code, out, e := runCLI(t, "summarize"); code != 0 || !strings.Contains(out, "summarized") {
+	if code, out, e := runCLI(t, "summarize", "--ignore-backlog"); code != 0 || !strings.Contains(out, "summarized") {
 		t.Fatalf("%d %q %q", code, out, e)
 	}
 	if countOf(t, `SELECT count(*) FROM summaries WHERE asset_id IS NOT NULL`) == 0 || countOf(t, `SELECT count(*) FROM summaries WHERE record_id IS NOT NULL`) != toolsBefore ||
@@ -541,7 +541,7 @@ func TestCLISummarizeKindsFromConfig(t *testing.T) {
 		t.Fatal("kinds=[asset] must summarize only assets")
 	}
 	useConfig(t, fmt.Sprintf(`{"summarize":{"provider":"openai","base_url":%q,"model":"chat-model","kinds":["nonsense"]}}`, srv.URL))
-	if code, _, e := runCLI(t, "summarize"); code != 1 || !strings.Contains(e, "nonsense") {
+	if code, _, e := runCLI(t, "summarize", "--ignore-backlog"); code != 1 || !strings.Contains(e, "nonsense") {
 		t.Fatalf("bad kinds: %d %q", code, e)
 	}
 }

@@ -100,6 +100,17 @@ type Opts struct {
 	MaxPerDay int
 	// Now is the clock for the daily counter (nil = time.Now).
 	Now func() time.Time
+	// Backlog, when set, is asked before every batch how much higher-priority
+	// work is waiting (chunks to embed). Above zero Run stops with ErrBacklog
+	// and the remaining items stay pending.
+	Backlog func(context.Context) (int, error)
+}
+
+// ErrBacklog is returned by Run when Opts.Backlog reports waiting work.
+type ErrBacklog struct{ Pending int }
+
+func (e *ErrBacklog) Error() string {
+	return fmt.Sprintf("%d chunks are waiting to be embedded", e.Pending)
 }
 
 // ErrDailyCap is returned by Run when summarize.max_items_per_day is reached.
@@ -417,6 +428,15 @@ func Run(ctx context.Context, st *store.Store, c provider.Summarizer, o Opts) (S
 		now = time.Now
 	}
 	for ctx.Err() == nil {
+		if o.Backlog != nil {
+			n, err := o.Backlog(ctx)
+			if err != nil {
+				return stats, err
+			}
+			if n > 0 {
+				return stats, &ErrBacklog{Pending: n}
+			}
+		}
 		limit := max(par*3, 6)
 		if o.Max > 0 {
 			limit = min(limit, o.Max-stats.Done-stats.Failed)

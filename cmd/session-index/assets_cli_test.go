@@ -72,7 +72,7 @@ func TestCLISummarizeFilesShowSearchDoctor(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "assets (") || !strings.Contains(out, "embedded") {
 		t.Fatalf("sweep %d %s %s", code, out, e)
 	}
-	code, out, e = runCLI(t, "summarize", "--parallel", "2")
+	code, out, e = runCLI(t, "summarize", "--ignore-backlog", "--parallel", "2")
 	if code != 0 || !strings.Contains(out, "summarized 3 items (0 failed)") {
 		t.Fatalf("summarize %d %q %q", code, out, e)
 	}
@@ -164,7 +164,7 @@ func TestCLISummarizeOllamaDownAndLock(t *testing.T) {
 		t.Fatalf("%d %s", code, e)
 	}
 	// ollama unreachable (seedRoot points at 127.0.0.1:1): manual run exits 1, nothing parked
-	code, _, e := runCLI(t, "summarize")
+	code, _, e := runCLI(t, "summarize", "--ignore-backlog")
 	if code != 1 || !strings.Contains(e, "ollama unreachable") {
 		t.Fatalf("%d %s", code, e)
 	}
