@@ -178,7 +178,7 @@ func TestInstallIdempotentAndRemoveCleansDarwin(t *testing.T) {
 	if _, err := os.Stat(p.Files[0].Path); !os.IsNotExist(err) {
 		t.Fatal("plist still there")
 	}
-	if !strings.Contains(out.String(), "removed "+p.Files[0].Path) || len(r.calls) != 1 || !strings.HasPrefix(r.calls[0], "launchctl bootout") {
+	if !strings.Contains(out.String(), "removed "+filepath.FromSlash(p.Files[0].Path)) || len(r.calls) != 1 || !strings.HasPrefix(r.calls[0], "launchctl bootout") {
 		t.Fatalf("%q %v", out.String(), r.calls)
 	}
 	out.Reset()

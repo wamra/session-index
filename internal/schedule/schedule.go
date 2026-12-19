@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -86,8 +87,8 @@ func Build(s Spec) (Plan, error) {
 	p := Plan{OS: s.OS}
 	switch s.OS {
 	case "darwin":
-		path := filepath.Join(s.Home, "Library", "LaunchAgents", Label+".plist")
-		out := filepath.Join(s.LogDir, "catchup.stdout")
+		plistPath := path.Join(s.Home, "Library", "LaunchAgents", Label+".plist")
+		out := path.Join(s.LogDir, "catchup.stdout")
 		plist := `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -114,15 +115,15 @@ func Build(s Spec) (Plan, error) {
 </dict>
 </plist>
 `
-		p.Files = []File{{path, plist}}
+		p.Files = []File{{plistPath, plist}}
 		dom := fmt.Sprintf("gui/%d", s.UID)
 		p.Install = []Command{
 			{"launchctl", []string{"bootout", dom + "/" + Label}, true},
-			{"launchctl", []string{"bootstrap", dom, path}, false},
+			{"launchctl", []string{"bootstrap", dom, plistPath}, false},
 		}
 		p.Remove = []Command{{"launchctl", []string{"bootout", dom + "/" + Label}, true}}
 	case "linux":
-		dir := filepath.Join(s.Home, ".config", "systemd", "user")
+		dir := path.Join(s.Home, ".config", "systemd", "user")
 		service := `[Unit]
 Description=session-index catch-up (embed and summarize while the machine is idle)
 
@@ -143,8 +144,8 @@ OnUnitInactiveSec=%ds
 WantedBy=timers.target
 `, secs(s.Every), secs(s.Every))
 		p.Files = []File{
-			{filepath.Join(dir, UnitName+".service"), service},
-			{filepath.Join(dir, UnitName+".timer"), timer},
+			{path.Join(dir, UnitName+".service"), service},
+			{path.Join(dir, UnitName+".timer"), timer},
 		}
 		p.Install = []Command{
 			{"systemctl", []string{"--user", "daemon-reload"}, false},
@@ -219,17 +220,18 @@ func Install(p Plan, r Runner, w io.Writer) error {
 		}
 	}
 	for _, f := range p.Files {
-		if old, err := os.ReadFile(f.Path); err == nil && string(old) == f.Content {
-			fmt.Fprintf(w, "unchanged %s\n", f.Path)
+		hp := filepath.FromSlash(f.Path) // plans use their target OS's separators; the host path is made here
+		if old, err := os.ReadFile(hp); err == nil && string(old) == f.Content {
+			fmt.Fprintf(w, "unchanged %s\n", hp)
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(f.Path), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(hp), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(f.Path, []byte(f.Content), 0o644); err != nil {
+		if err := os.WriteFile(hp, []byte(f.Content), 0o644); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "wrote %s\n", f.Path)
+		fmt.Fprintf(w, "wrote %s\n", hp)
 	}
 	for _, c := range p.Install {
 		if err := run(r, c, w); err != nil {
@@ -255,8 +257,9 @@ func Remove(p Plan, r Runner, w io.Writer) error {
 		}
 	}
 	for _, f := range p.Files {
-		if err := os.Remove(f.Path); err == nil {
-			fmt.Fprintf(w, "removed %s\n", f.Path)
+		hp := filepath.FromSlash(f.Path)
+		if err := os.Remove(hp); err == nil {
+			fmt.Fprintf(w, "removed %s\n", hp)
 			removed = true
 		} else if !os.IsNotExist(err) {
 			return err
