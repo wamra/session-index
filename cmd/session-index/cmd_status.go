@@ -188,6 +188,7 @@ func archiveStatus(ctx context.Context, st *store.Store, detail bool) (statusInd
 		ix.Attention = append(ix.Attention, statusAttention{"high", "An encrypt or decrypt run is active or was interrupted.", "session-index encrypt --recover"})
 	}
 	if cfg, err := loadConfig(); err == nil {
+		ix.Checks = append(ix.Checks, statusCheck{"preset", "info", cfg.Active.Describe()})
 		if emb, err := newEmbedder(cfg, st); err == nil {
 			fp, _ := scalar(ctx, db, `SELECT value FROM meta WHERE key='embedder_fingerprint'`)
 			if provider.NormalizeFingerprint(fp) == emb.Fingerprint() {

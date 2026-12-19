@@ -356,6 +356,7 @@ func cmdDoctor(args []string, out, errw io.Writer) int {
 	}
 	doctorLastIngest(ctx, db, out)
 	if cfg, err := loadConfig(); err == nil {
+		fmt.Fprintf(out, "preset: %s\n", cfg.Active.Describe())
 		doctorPublish(cfg, out)
 	}
 	if !ok {
