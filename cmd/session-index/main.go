@@ -70,6 +70,7 @@ func init() {
 		"unlock":          {cmdUnlock, "unlock"},
 		"lock":            {cmdLock, "lock"},
 	}
+	registerCatchUp(commands)
 }
 
 func usage(w io.Writer) {

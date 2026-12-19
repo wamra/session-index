@@ -46,6 +46,51 @@ Semantic search needs Ollama with `embeddinggemma`, or another provider set in `
 
 **Installed it the old way?** Run `session-index doctor`. It lists leftovers from earlier routes (a plugin from the old `session-index` marketplace, hooks in `settings.json`, copied skills) and prints the commands that remove them.
 
+## Catch-up when idle
+
+Embedding normally runs from the hooks when a session stops, so a small or busy machine can fall behind. `session-index catch-up` drains the backlog on its own: it sweeps new transcripts of this machine's profile, embeds every pending chunk (the order is the usual one, oldest first), then summarizes with the time left, in slices of 10 items, and embeds the new summaries. It takes the same embed and summarize locks as the other commands, so it never runs beside them. The summarize step follows the existing rules: it is skipped, with a line saying so, when summaries are off (preset `lite`, or `summarize.enabled` false), and it stops while chunks still wait to be embedded. Presets change nothing here.
+
+```
+session-index catch-up [--budget 30m] [--max-load 0.7] [--force] [--dry-run]
+```
+
+- `--budget` is the total time of one run (default 30 minutes, the same as the default schedule); the run stops cleanly at it. Exit code 0 when it ran, stopped early or had nothing to do; 1 only on a real error (archive cannot be opened, embedder or summarizer failing, sweep failing).
+- **Idle gate**, checked before the run (skipped by `--force`): it does not start on battery power, when the 1-minute load average per CPU is above `--max-load` (default 0.7), or when the user touched keyboard or mouse in the last 2 minutes. A refusal exits 0 with one line and is recorded. During the run the gate is re-checked every 15 seconds for battery and user activity (not load: the run raises it) and the run stops at that point. A signal that cannot be read counts as passed.
+
+  | | battery | load | user activity |
+  |---|---|---|---|
+  | macOS | `pmset -g batt` | `sysctl vm.loadavg` | `ioreg -c IOHIDSystem` (HIDIdleTime) |
+  | Linux | `/sys/class/power_supply` (Mains, USB) | `/proc/loadavg` | not checked |
+  | Windows | `GetSystemPowerStatus` | not checked | not checked |
+- `--dry-run` prints the gate result and what would run, and changes and records nothing.
+
+Files beside the archive:
+
+- `catchup.last`: one line, overwritten each run, tab-separated, 7 fields: time (RFC 3339 UTC), result (`ran`, `skipped` or `error`), detail (one line: what it did, or why it did not run), seconds, chunks embedded, items summarized, errors (empty when none).
+- `catchup.log`: one record line per run in the same format, each followed by the run's output indented by two spaces; cut to its last 200 KB when it passes 1 MB.
+- `catchup.stdout`: what a scheduler captures from the process (macOS agent), cut the same way at the start of each run.
+
+### Schedule it
+
+Nothing installs by itself. These two commands are the only way to add or remove the scheduler entry:
+
+```
+session-index install-schedule [--every 30m] [--dry-run] [--allow-temp] [--allow-cloud-paths]
+session-index remove-schedule [--dry-run]
+```
+
+`--dry-run` prints the exact file contents and commands and touches nothing. Installing again leaves the same state; `remove-schedule` removes only what the install created and lists it. `--every` is 5 minutes to 24 hours.
+
+| OS | What is created | Commands |
+|---|---|---|
+| macOS | `~/Library/LaunchAgents/io.github.wamra.session-index.catchup.plist` (StartInterval, ProcessType Background, LowPriorityIO, Nice 10) | `launchctl bootstrap gui/<uid> ...`, `launchctl bootout gui/<uid>/<label>` |
+| Linux | `~/.config/systemd/user/session-index-catchup.service` and `.timer` (Nice=10, IOSchedulingClass=idle, OnBootSec and OnUnitInactiveSec) | `systemctl --user enable --now session-index-catchup.timer`; without a working `systemctl --user` it prints the crontab line and changes nothing |
+| Windows | scheduled task `session-index-catchup` | `schtasks /Create /SC MINUTE /MO <n> /RL LIMITED /F` (no admin rights), `schtasks /Delete /F` |
+
+The entry runs the absolute path of the binary that ran `install-schedule`, which is refused when it sits in a temp or build folder (`--allow-temp` overrides). After a plugin update moves the binary, run `install-schedule` again.
+
+**macOS cloud folders.** A background job that reads `~/Library/CloudStorage` or `~/Library/Mobile Documents` waits on a macOS consent prompt (TCC) that nobody can click, and hangs. When the archive or the transcripts folder is under one of them, `install-schedule` refuses unless you pass `--allow-cloud-paths`. Keep the archive on a local path (`paths.db`).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
