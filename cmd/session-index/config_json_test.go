@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -70,5 +72,49 @@ func TestCLIConfigJSON(t *testing.T) {
 	// A value set through config set shows as the current value, and the plain form is unchanged.
 	if code, plain, _ := runCLI(t, "config"); code != 0 || len(plain) == 0 || plain[0] != '{' {
 		t.Fatalf("plain config: %d %q", code, plain)
+	}
+}
+
+// Each settable value says where it comes from, and the active preset is
+// reported; a preset-supplied value is not a file value.
+func TestCLIConfigJSONSources(t *testing.T) {
+	setHome(t, t.TempDir())
+	p := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("SESSION_INDEX_CONFIG", p)
+	t.Setenv("SESSION_INDEX_PRESET", "full")
+	t.Setenv("SESSION_INDEX_PROFILE", "")
+	if code, _, e := runCLI(t, "config", "set", "publish.idle_minutes=45"); code != 0 {
+		t.Fatalf("set: %d %q", code, e)
+	}
+	t.Setenv("SESSION_INDEX_SUMMARIZE_MODEL", "from-env")
+	code, out, e := runCLI(t, "config", "--json")
+	if code != 0 {
+		t.Fatalf("config --json: %d %q", code, e)
+	}
+	var d struct {
+		Preset    string         `json:"preset"`
+		Effective map[string]any `json:"effective"`
+		Settable  []settableInfo `json:"settable"`
+	}
+	if err := json.Unmarshal([]byte(out), &d); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(d.Preset, "full") || d.Effective["_preset"] == nil || d.Effective["_preset_values"] == nil {
+		t.Fatalf("preset not reported: %q %v", d.Preset, d.Effective["_preset"])
+	}
+	src := map[string]string{}
+	for _, s := range d.Settable {
+		src[s.Key] = s.Source
+	}
+	want := map[string]string{"publish.idle_minutes": "config.json", "summarize.model": "env SESSION_INDEX_SUMMARIZE_MODEL", "summarize.enabled": "preset full", "publish.max_hours": "default"}
+	for k, v := range want {
+		if src[k] != v {
+			t.Errorf("source of %s = %q, want %q", k, src[k], v)
+		}
+	}
+	// config set writes only what it is given: the preset's value never lands in the file.
+	b, _ := os.ReadFile(p)
+	if strings.Contains(string(b), "enabled") {
+		t.Fatalf("a preset-derived value was written: %s", b)
 	}
 }

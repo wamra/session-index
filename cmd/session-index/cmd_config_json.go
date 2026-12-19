@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 
 	"github.com/wamra/session-index/internal/config"
@@ -17,7 +18,11 @@ type settableInfo struct {
 	Enum    []string `json:"enum,omitempty"`
 	Value   any      `json:"value"`
 	Default any      `json:"default"`
-	Help    string   `json:"help"`
+	// Source says where Value comes from: "env NAME", "config.json" (the key
+	// is written in the file), "preset NAME" (supplied by the capacity preset)
+	// or "default". Only a key the file holds is ever written by config set.
+	Source string `json:"source"`
+	Help   string `json:"help"`
 }
 
 // settableMeta is the type and one-line help of each settable key.
@@ -36,9 +41,36 @@ var settableMeta = []struct{ key, typ, help string }{
 	{"summarize.enabled", "bool", "summarize tool output, file changes and assets"},
 }
 
+// settableEnv names the environment variable that overrides a settable key.
+var settableEnv = map[string]string{
+	"paths.db": "SESSION_INDEX_DB", "paths.profile": "SESSION_INDEX_PROFILE", "paths.peers": "SESSION_INDEX_PEERS",
+	"embed.model": "SESSION_INDEX_EMBED_MODEL", "summarize.model": "SESSION_INDEX_SUMMARIZE_MODEL",
+}
+
+// sourceOf says where the value of a settable key comes from.
+func sourceOf(key string, file map[string]any, eff map[string]any, getenv func(string) string) string {
+	if env := settableEnv[key]; env != "" && config.WithLegacy(getenv)(env) != "" {
+		return "env " + env
+	}
+	section, name, _ := strings.Cut(key, ".")
+	if sec, ok := file[section].(map[string]any); ok {
+		if _, ok := sec[name]; ok {
+			return "config.json"
+		}
+	}
+	if pv, ok := eff["_preset_values"].(map[string]any); ok {
+		if v, ok := pv[key].(string); ok {
+			if i := strings.LastIndex(v, "(preset "); i >= 0 {
+				return "preset " + strings.TrimSuffix(v[i+len("(preset "):], ")")
+			}
+		}
+	}
+	return "default"
+}
+
 // configJSON is the config/1 document: the effective configuration and the
 // keys `config set` accepts with their current and default values.
-func configJSON(c config.Config, file, src string, getenv func(string) string) ([]byte, error) {
+func configJSON(c config.Config, path, src string, getenv func(string) string) ([]byte, error) {
 	var eff map[string]any
 	if err := json.Unmarshal(config.Effective(c, src, getenv), &eff); err != nil {
 		return nil, err
@@ -47,11 +79,15 @@ func configJSON(c config.Config, file, src string, getenv func(string) string) (
 	if err := json.Unmarshal(config.Effective(config.Config{}, "", func(string) string { return "" }), &def); err != nil {
 		return nil, err
 	}
+	file := map[string]any{}
+	if b, err := os.ReadFile(path); err == nil {
+		json.Unmarshal(b, &file)
+	}
 	set := make([]settableInfo, 0, len(settableMeta))
 	for _, m := range settableMeta {
-		set = append(set, settableInfo{Key: m.key, Type: m.typ, Value: dotted(eff, m.key, m.typ), Default: dotted(def, m.key, m.typ), Help: m.help})
+		set = append(set, settableInfo{Key: m.key, Type: m.typ, Value: dotted(eff, m.key, m.typ), Default: dotted(def, m.key, m.typ), Source: sourceOf(m.key, file, eff, getenv), Help: m.help})
 	}
-	return json.MarshalIndent(map[string]any{"schema": configSchema, "file": file, "effective": eff, "settable": set}, "", "  ")
+	return json.MarshalIndent(map[string]any{"schema": configSchema, "file": path, "preset": c.Active.Describe(), "effective": eff, "settable": set}, "", "  ")
 }
 
 // dotted reads "section.name" from the effective document; a key the document
