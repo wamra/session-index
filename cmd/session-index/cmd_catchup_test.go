@@ -51,6 +51,7 @@ func TestCatchUpEmbedsThenSummarizesUnderStandard(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("%d %s %s", code, out, e)
 	}
+	t.Logf("catch-up output:\n%s", out)
 	ie, is := strings.Index(out, "embedded "), strings.Index(out, "summarized 2 items")
 	if ie < 0 || is < 0 || ie > is {
 		t.Fatalf("embed must come first, then summarize:\n%s", out)
@@ -77,6 +78,7 @@ func TestCatchUpLiteSkipsSummarize(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("%d %s %s", code, out, e)
 	}
+	t.Logf("catch-up output:\n%s", out)
 	if strings.Contains(out, "summarized") || !strings.Contains(out, "summaries are off (lite preset)") {
 		t.Fatalf("%s", out)
 	}
