@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/store"
 )
@@ -95,6 +96,9 @@ func DrainCapped(ctx context.Context, st *store.Store, c provider.Embedder, batc
 		return 0, fmt.Errorf("%w: embedder dimension %d, archive chunk_vec has %d (run rebuild-derived)", ErrEmbedderBroken, c.Dims(), dims)
 	}
 
+	// How the embedding model performs goes to the metrics log, when ctx carries one.
+	rec := metrics.From(ctx)
+	defer rec.Flush()
 	total := 0
 	for ctx.Err() == nil {
 		limit := batch
@@ -125,10 +129,20 @@ func DrainCapped(ctx context.Context, st *store.Store, c provider.Embedder, batc
 		if err := store.AddUsage(context.WithoutCancel(ctx), st.DB(), store.UsageEmbed, len(rows), now()); err != nil {
 			return total, err
 		}
-		good, vecs, bad, err := embedBisect(ctx, c, rows)
+		var usage provider.Usage
+		start, chars := time.Now(), 0
+		for _, r := range rows {
+			chars += len(r.text)
+		}
+		good, vecs, bad, err := embedBisect(provider.WithUsage(ctx, &usage), c, rows)
+		call := metrics.Call{Stage: metrics.StageEmbed, Model: c.Fingerprint(), Items: len(rows), Failed: len(bad), CharsIn: chars,
+			TokIn: usage.In.Load(), Start: start, Dur: time.Since(start)}
 		if err != nil {
+			call.Failed = len(rows)
+			rec.Model(call)
 			return total, err
 		}
+		rec.Model(call)
 		if err := commitBatch(ctx, st.DB(), good, vecs, bad); err != nil {
 			return total, err
 		}

@@ -66,6 +66,14 @@ type Opts struct {
 	OwnName string
 	// Warn receives non-fatal problems (skipped peers, fingerprint mismatch).
 	Warn func(msg string)
+	// Timing, when non-nil, receives how long the query embedding took.
+	Timing *Timing
+}
+
+// Timing is what a Run measured about itself.
+type Timing struct {
+	Embedded bool          // a query embedding was asked for
+	Embed    time.Duration // how long that took, failed or not
 }
 
 func (o Opts) warn(format string, a ...any) {
@@ -89,6 +97,10 @@ type Hit struct {
 	// body, hook feedback). Empty otherwise, and for an archive without the
 	// message flags.
 	Tag string
+	// Legs names the legs that found the hit when the search ran both
+	// ("vector", "fts"): hybrid mode. Empty when one leg answered alone, which
+	// the route already says.
+	Legs []string
 }
 
 // Hit tags.
@@ -113,6 +125,7 @@ type cand struct {
 	id    int64
 	score float64
 	snip  string // record-level hits (id < 0): tool text snippet
+	found uint8  // set by fuse: which of its two lists held the candidate (1 = first, 2 = second)
 }
 
 type ckey struct {
@@ -317,7 +330,7 @@ func Run(ctx context.Context, st *store.Store, emb provider.Embedder, q string, 
 		return nil, "", errors.New("no archive: there is no own archive and no peer archive could be opened")
 	}
 
-	qv := &queryVec{emb: emb, q: q}
+	qv := &queryVec{emb: emb, q: q, timing: o.Timing}
 	if o.Mode == "" || o.Mode == "auto" {
 		qv.warn = o.warn // the other modes return the error
 	}
@@ -352,13 +365,14 @@ func Run(ctx context.Context, st *store.Store, emb provider.Embedder, q string, 
 // queryVec embeds the query at most once per Run (3 s deadline); the vector
 // or the error is reused by every pass of the pool-growth loop.
 type queryVec struct {
-	emb   provider.Embedder
-	q     string
-	done  bool
-	v     []float32
-	err   error
-	exact bool // an exact-scan leg ran (its pool still grows past maxVecK)
-	warn  func(string, ...any)
+	emb    provider.Embedder
+	q      string
+	done   bool
+	v      []float32
+	err    error
+	exact  bool // an exact-scan leg ran (its pool still grows past maxVecK)
+	warn   func(string, ...any)
+	timing *Timing
 }
 
 func (c *queryVec) get(ctx context.Context) ([]float32, error) {
@@ -372,7 +386,11 @@ func (c *queryVec) get(ctx context.Context) ([]float32, error) {
 	}
 	ectx, cancel := context.WithTimeout(ctx, embedTimeout)
 	defer cancel()
+	start := time.Now()
 	c.v, c.err = provider.Query(ectx, c.emb, c.q)
+	if c.timing != nil {
+		c.timing.Embedded, c.timing.Embed = true, time.Since(start)
+	}
 	if c.warn != nil && errors.Is(c.err, provider.ErrRemoteModel) {
 		c.warn("%v; using full-text search", c.err)
 	}
@@ -702,9 +720,11 @@ func fuse(a, b []cand, k int) []cand {
 	score := map[ckey]float64{}
 	first := map[ckey]int{}
 	snip := map[ckey]string{}
-	for _, leg := range [][]cand{a, b} {
+	found := map[ckey]uint8{}
+	for li, leg := range [][]cand{a, b} {
 		for r, c := range leg {
 			key := ckey{c.src, c.id}
+			found[key] |= 1 << li
 			if c.snip != "" {
 				snip[key] = c.snip
 			}
@@ -716,7 +736,7 @@ func fuse(a, b []cand, k int) []cand {
 	}
 	out := make([]cand, 0, len(score))
 	for key, s := range score {
-		out = append(out, cand{src: key.src, id: key.id, score: s, snip: snip[key]})
+		out = append(out, cand{src: key.src, id: key.id, score: s, snip: snip[key], found: found[key]})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].score != out[j].score {
@@ -770,6 +790,12 @@ func group(ctx context.Context, srcs []*source, o Opts, ranked []cand, k int) ([
 		}
 		seen[h.SessionID]++
 		h.Score = c.score
+		if c.found&1 != 0 {
+			h.Legs = append(h.Legs, "vector")
+		}
+		if c.found&2 != 0 {
+			h.Legs = append(h.Legs, "fts")
+		}
 		if c.id < 0 {
 			h.Chunk = c.snip
 		}

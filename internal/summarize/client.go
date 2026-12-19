@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/provider"
 )
 
@@ -38,7 +40,15 @@ func NewClient(baseURL, model string) *Client {
 // and capped to 800 characters; an empty reply is an *ErrItem. Server-side
 // failures keep the provider's classification (provider.ErrDown).
 func generate(ctx context.Context, c provider.Summarizer, system, user string, maxTokens int) (string, error) {
-	s, err := c.Summarize(ctx, system, user, maxTokens)
+	var usage provider.Usage
+	start := time.Now()
+	s, err := c.Summarize(provider.WithUsage(ctx, &usage), system, user, maxTokens)
+	call := metrics.Call{Stage: metrics.StageSummarize, Model: c.Fingerprint(), Items: 1, CharsIn: len(system) + len(user), CharsOut: len(s),
+		TokIn: usage.In.Load(), TokOut: usage.Out.Load(), Start: start, Dur: time.Since(start)}
+	if err != nil {
+		call.Failed = 1
+	}
+	metrics.From(ctx).Model(call)
 	if err != nil {
 		return "", err
 	}

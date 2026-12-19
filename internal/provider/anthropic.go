@@ -66,6 +66,10 @@ func (s *AnthropicSummarizer) Summarize(ctx context.Context, system, user string
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
+		Usage struct {
+			In  int64 `json:"input_tokens"`
+			Out int64 `json:"output_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		if ctx.Err() != nil {
@@ -73,6 +77,7 @@ func (s *AnthropicSummarizer) Summarize(ctx context.Context, system, user string
 		}
 		return "", &ItemError{"bad response"}
 	}
+	addUsage(ctx, out.Usage.In, out.Usage.Out)
 	for _, b := range out.Content {
 		if b.Type == "" || b.Type == "text" {
 			return strings.TrimSpace(b.Text), nil

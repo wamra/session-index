@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/wamra/session-index/internal/ingest"
+	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/paths"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/restore"
@@ -180,10 +181,12 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 		m := "fts"
 		mode = &m
 	}
+	asked, started, timing := *mode, time.Now(), search.Timing{}
 	hits, route, err := search.Run(context.Background(), st, emb, strings.Join(pos, " "), search.Opts{
 		Mode: *mode, K: *k, Since: st0, Project: *project, Role: *role, Kind: *kind, PerSession: *perSession, Oldest: *oldest,
 		Profile: *profile, Peers: peers, OwnName: ownName, OwnFingerprint: emb.Fingerprint(),
-		Warn: func(m string) { fmt.Fprintf(errw, "search: warning: %s\n", m) },
+		Warn:   func(m string) { fmt.Fprintf(errw, "search: warning: %s\n", m) },
+		Timing: &timing,
 	})
 	if err != nil {
 		if errors.Is(err, provider.ErrAuth) {
@@ -198,6 +201,7 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	if fallback {
 		route = "fts-fallback"
 	}
+	logSearch(metricsFor(st, errw), asked, route, *k, time.Since(started), timing, hits)
 	if *asJSON {
 		jh := make([]jsonHit, 0, len(hits))
 		for _, h := range hits {
@@ -224,6 +228,25 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 	}
 	fmt.Fprintf(out, "route: %s\n", route)
 	return 0
+}
+
+// logSearch notes one answered search in the metrics log: its mode, route,
+// timings and the hashed ids of the sessions it returned, never the query.
+func logSearch(rec *metrics.Recorder, asked, route string, k int, dur time.Duration, timing search.Timing, hits []search.Hit) {
+	if rec == nil {
+		return
+	}
+	s := metrics.Search{Mode: asked, Route: route, K: k, Dur: dur, Embedded: timing.Embedded, EmbedDur: timing.Embed}
+	for _, h := range hits {
+		s.IDs = append(s.IDs, h.SessionID)
+		if len(h.Legs) > 0 {
+			if s.Legs == nil {
+				s.Legs = map[string][]string{}
+			}
+			s.Legs[h.SessionID] = h.Legs
+		}
+	}
+	rec.Search(s)
 }
 
 // openSearchStore opens the own archive read-only (see openReadOnly): search
@@ -281,6 +304,7 @@ func cmdShow(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, err)
 		return 1
 	}
+	metricsFor(st, errw).Opened(sid) // a search result that gets opened was a useful one
 	if _, rel := paths.SplitDocSession(sid); rel != "" {
 		return showDoc(ctx, st, sid, rel, out, errw)
 	}

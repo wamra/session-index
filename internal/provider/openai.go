@@ -85,6 +85,9 @@ func (e *OpenAIEmbedder) Embed(ctx context.Context, texts []string, prefix strin
 			Index     *int      `json:"index"`
 			Embedding []float32 `json:"embedding"`
 		} `json:"data"`
+		Usage struct {
+			Prompt int64 `json:"prompt_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		if ctx.Err() != nil {
@@ -95,6 +98,7 @@ func (e *OpenAIEmbedder) Embed(ctx context.Context, texts []string, prefix strin
 	if len(out.Data) != len(texts) {
 		return nil, fmt.Errorf("%w: got %d embeddings for %d inputs", ErrMalformed, len(out.Data), len(texts))
 	}
+	addUsage(ctx, out.Usage.Prompt, 0)
 	sort.SliceStable(out.Data, func(i, j int) bool {
 		a, b := out.Data[i].Index, out.Data[j].Index
 		return a != nil && b != nil && *a < *b
@@ -210,6 +214,10 @@ func (s *OpenAISummarizer) Summarize(ctx context.Context, system, user string, m
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			Prompt     int64 `json:"prompt_tokens"`
+			Completion int64 `json:"completion_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		if ctx.Err() != nil {
@@ -220,6 +228,7 @@ func (s *OpenAISummarizer) Summarize(ctx context.Context, system, user string, m
 	if len(out.Choices) == 0 {
 		return "", &ItemError{"bad response"}
 	}
+	addUsage(ctx, out.Usage.Prompt, out.Usage.Completion)
 	return strings.TrimSpace(out.Choices[0].Message.Content), nil
 }
 

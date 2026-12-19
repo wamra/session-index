@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/store"
 	"github.com/wamra/session-index/internal/summarize"
@@ -62,7 +63,10 @@ type statusIndex struct {
 	Counts    map[string]int64  `json:"counts"`
 	Checks    []statusCheck     `json:"checks"`
 	Attention []statusAttention `json:"attention"`
-	Detail    map[string]any    `json:"detail,omitempty"`
+	// Models and Search say how the index's models and its search perform (see status_models.go).
+	Models []statusModel        `json:"models,omitempty"`
+	Search *metrics.SearchStats `json:"search,omitempty"`
+	Detail map[string]any       `json:"detail,omitempty"`
 }
 
 type statusDoc struct {
@@ -222,6 +226,7 @@ func archiveStatus(ctx context.Context, st *store.Store, detail bool) (statusInd
 	default:
 		ix.State = "ok"
 	}
+	statusModels(ctx, st, &ix)
 	if detail {
 		ix.Detail = archiveDetail(ctx, db)
 	}

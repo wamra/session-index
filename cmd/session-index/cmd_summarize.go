@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wamra/session-index/internal/ingest"
+	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/store"
 	"github.com/wamra/session-index/internal/summarize"
@@ -117,7 +118,7 @@ func runSummarize(st *store.Store, o summarize.Opts, model string, budget time.D
 		defer cancel()
 	}
 	start := time.Now()
-	stats, err := summarize.Run(ctx, st, sum, o)
+	stats, err := summarize.Run(metrics.With(ctx, metricsFor(st, errw)), st, sum, o)
 	el := time.Since(start)
 	rate := 0.0
 	if el > 0 {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/wamra/session-index/internal/ingest"
 	"github.com/wamra/session-index/internal/jsonl"
+	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/store"
 	"github.com/wamra/session-index/internal/zst"
@@ -394,6 +395,7 @@ type result struct {
 // before anything is sent or counted.
 func Run(ctx context.Context, st *store.Store, c provider.Summarizer, o Opts) (Stats, error) {
 	var stats Stats
+	defer metrics.From(ctx).Flush() // what generate counted, when ctx carries a metrics log
 	// a server that cannot be asked fails at the first request instead
 	if err := provider.Verify(ctx, c); errors.Is(err, provider.ErrRemoteModel) {
 		return stats, err

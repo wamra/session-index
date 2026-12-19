@@ -17,6 +17,7 @@ import (
 	"github.com/wamra/session-index/internal/embed"
 	"github.com/wamra/session-index/internal/ingest"
 	"github.com/wamra/session-index/internal/keys"
+	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/paths"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/search"
@@ -468,6 +469,21 @@ func resolveSession(ctx context.Context, db *sql.DB, id string) (string, error) 
 	return "", fmt.Errorf("session id prefix %q is ambiguous", id)
 }
 
+// metricsFor returns the recorder of st's metrics log (metrics.jsonl beside
+// the archive): how the models and search perform, for `status` to report.
+// It is nil, recording nothing, without an own archive or with
+// SESSION_INDEX_METRICS=off.
+func metricsFor(st *store.Store, errw io.Writer) *metrics.Recorder {
+	if st == nil {
+		return nil
+	}
+	r := metrics.New(filepath.Dir(st.Path()), "SESSION_INDEX_METRICS")
+	if r != nil {
+		r.Warn = func(m string) { fmt.Fprintln(errw, m) }
+	}
+	return r
+}
+
 // drainReport runs embed.Drain and prints the outcome. It returns the exit
 // code: ErrLocked is success; provider.ErrDown is exit 0 unless strict.
 func drainReport(ctx context.Context, st *store.Store, batch int, strict bool, out, errw io.Writer) int {
@@ -489,7 +505,7 @@ func drainLocked(ctx context.Context, st *store.Store, batch int, strict bool, o
 		return 1, false
 	}
 	limit, _ := cfg.Embed.DailyCap()
-	n, err := embed.DrainCapped(ctx, st, emb, batch, limit, nil)
+	n, err := embed.DrainCapped(metrics.With(ctx, metricsFor(st, errw)), st, emb, batch, limit, nil)
 	var capErr *embed.ErrDailyCap
 	switch {
 	case errors.As(err, &capErr):

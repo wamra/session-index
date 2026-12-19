@@ -86,6 +86,7 @@ func (e *OllamaEmbedder) Embed(ctx context.Context, texts []string, prefix strin
 	}
 	var out struct {
 		Embeddings [][]float32 `json:"embeddings"`
+		PromptEval int64       `json:"prompt_eval_count"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		if ctx.Err() != nil {
@@ -96,6 +97,7 @@ func (e *OllamaEmbedder) Embed(ctx context.Context, texts []string, prefix strin
 	if len(out.Embeddings) != len(texts) {
 		return nil, fmt.Errorf("%w: got %d embeddings for %d inputs", ErrMalformed, len(out.Embeddings), len(texts))
 	}
+	addUsage(ctx, out.PromptEval, 0)
 	if err := e.dims.check(out.Embeddings); err != nil {
 		return nil, err
 	}
@@ -194,6 +196,8 @@ func (s *OllamaSummarizer) Summarize(ctx context.Context, system, user string, m
 		Message struct {
 			Content string `json:"content"`
 		} `json:"message"`
+		PromptEval int64 `json:"prompt_eval_count"`
+		Eval       int64 `json:"eval_count"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		if ctx.Err() != nil {
@@ -201,6 +205,7 @@ func (s *OllamaSummarizer) Summarize(ctx context.Context, system, user string, m
 		}
 		return "", &ItemError{"bad response"}
 	}
+	addUsage(ctx, out.PromptEval, out.Eval)
 	return strings.TrimSpace(out.Message.Content), nil
 }
 
