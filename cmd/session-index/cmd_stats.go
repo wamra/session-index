@@ -174,6 +174,14 @@ func cmdStats(args []string, out, errw io.Writer) int {
 
 func settingsPathDefault() string { return filepath.Join(claudeDir(), "settings.json") }
 
+// offByPreset is " (off by the lite preset)" when a preset, not the file, turned summaries off.
+func offByPreset(cfg config.Config) string {
+	if cfg.Active.EnabledFromPreset && !*cfg.Summarize.Enabled {
+		return " (off by the " + cfg.Active.Name + " preset)"
+	}
+	return ""
+}
+
 // doctorProviders reports the embed and summarize providers: configuration,
 // dimensions, fingerprint and health. A bad config file is a FAILED line, not
 // an abort. It returns false when something is wrong (a summarizer that is
@@ -223,7 +231,7 @@ func doctorProviders(ctx context.Context, st *store.Store, fp string, out io.Wri
 	default:
 		fmt.Fprintf(out, "embed health: ok (%s at %s, model %s)\n", ec.Provider, embedEndpoint(ec), ec.Model)
 	}
-	fmt.Fprintf(out, "summarize: provider=%s %s model=%s enabled=%v\n", sc.Provider, endpointField(sc.Provider, sc.BaseURL, sc.Region, sc.Profile), sc.Model, *sc.Enabled)
+	fmt.Fprintf(out, "summarize: provider=%s %s model=%s enabled=%v%s\n", sc.Provider, endpointField(sc.Provider, sc.BaseURL, sc.Region, sc.Profile), sc.Model, *sc.Enabled, offByPreset(cfg))
 	fmt.Fprintf(out, "summarize api key env: %s\n", provider.KeyState(sc.APIKeyEnv))
 	doctorUsage(ctx, st, cfg, out)
 	switch err := sum.Health(ctx); {

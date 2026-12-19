@@ -75,6 +75,9 @@ type PresetInfo struct {
 	Source  string // where Setting came from: "env SESSION_INDEX_PRESET", "config.json", "plugin option", "default"
 	Machine *Machine
 
+	// Set by Resolved: the value came from this preset, not from the file.
+	EnabledFromPreset, KindsFromPreset bool
+
 	// What the preset supplies; each applies only where nothing more specific is set.
 	SummarizeEnabled *bool    // nil: leave the built-in default
 	SummarizeKinds   []string // nil: leave the built-in default (all)
@@ -126,7 +129,7 @@ func (p PresetInfo) Describe() string {
 		if p.Machine != nil {
 			ram := "RAM unknown"
 			if p.Machine.RAMBytes > 0 {
-				ram = fmt.Sprintf("%d GiB RAM", p.Machine.RAMBytes>>30)
+				ram = gibText(p.Machine.RAMBytes) + " GiB RAM"
 			}
 			s += fmt.Sprintf(" (%s, %d CPUs)", ram, p.Machine.CPUs)
 		}
@@ -135,6 +138,11 @@ func (p PresetInfo) Describe() string {
 		s += " [" + p.Source + "]"
 	}
 	return s
+}
+
+// gibText is bytes in GiB with one decimal, without a trailing ".0".
+func gibText(b uint64) string {
+	return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(b)/(1<<30)), ".0")
 }
 
 // ParsePreset normalises and validates a preset value.
@@ -193,9 +201,11 @@ func (c *Config) applyPreset() {
 	if c.Summarize.Enabled == nil && p.SummarizeEnabled != nil {
 		v := *p.SummarizeEnabled
 		c.Summarize.Enabled = &v
+		c.Active.EnabledFromPreset = true
 	}
 	if len(c.Summarize.Kinds) == 0 && p.SummarizeKinds != nil {
 		c.Summarize.Kinds = append([]string(nil), p.SummarizeKinds...)
+		c.Active.KindsFromPreset = true
 	}
 }
 

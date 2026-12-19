@@ -108,6 +108,10 @@ func runSummarize(st *store.Store, o summarize.Opts, model string, budget time.D
 		return 1
 	}
 	if !*cfg.Summarize.Enabled {
+		if cfg.Active.EnabledFromPreset {
+			fmt.Fprintf(errw, "summarize: disabled by the %s preset (%s); set summarize.enabled to true in %s, or preset to custom; no model was called\n", cfg.Active.Name, cfg.Active.Describe(), configPath())
+			return 0
+		}
 		fmt.Fprintln(errw, "summarize: disabled (summarize.enabled is false in the config)")
 		return 0
 	}

@@ -33,6 +33,15 @@ func usePreset(t *testing.T, name string) {
 	t.Setenv("SESSION_INDEX_SUMMARIZE_BUDGET", "")
 }
 
+func TestPresetDescribeKeepsOneDecimalOfRAM(t *testing.T) {
+	useConfig(t, "")
+	usePreset(t, "")
+	old := config.Probe
+	config.Probe = func() config.Machine { return config.Machine{RAMBytes: 11*testGiB + testGiB*7/10, CPUs: 8} }
+	t.Cleanup(func() { config.Probe = old })
+	thenStdoutHas(t, whenRun(t, "config"), `auto -> lite (11.7 GiB RAM, 8 CPUs)`)
+}
+
 func TestPresetConfigShowsChoiceAndSuppliedValues(t *testing.T) {
 	useConfig(t, "")
 	onMachine(t, 8, 8)

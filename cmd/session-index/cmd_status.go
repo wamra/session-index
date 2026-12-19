@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/wamra/session-index/internal/config"
 	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/store"
@@ -187,8 +189,11 @@ func archiveStatus(ctx context.Context, st *store.Store, detail bool) (statusInd
 	if _, err := os.Stat(store.MarkerPath(st.Path())); err == nil {
 		ix.Attention = append(ix.Attention, statusAttention{"high", "An encrypt or decrypt run is active or was interrupted.", "session-index encrypt --recover"})
 	}
+	summariesOn := true
 	if cfg, err := loadConfig(); err == nil {
 		ix.Checks = append(ix.Checks, statusCheck{"preset", "info", cfg.Active.Describe()})
+		summariesOn = *cfg.Summarize.Enabled
+		ix.Checks = append(ix.Checks, summariesCheck(cfg))
 		if emb, err := newEmbedder(cfg, st); err == nil {
 			fp, _ := scalar(ctx, db, `SELECT value FROM meta WHERE key='embedder_fingerprint'`)
 			if provider.NormalizeFingerprint(fp) == emb.Fingerprint() {
@@ -209,7 +214,7 @@ func archiveStatus(ctx context.Context, st *store.Store, detail bool) (statusInd
 	if c.Failed > 0 {
 		ix.Attention = append(ix.Attention, statusAttention{"low", fmt.Sprintf("%d summaries failed.", c.Failed), "session-index summarize --retry-failed"})
 	}
-	if sumPending > 0 {
+	if sumPending > 0 && summariesOn {
 		ix.Attention = append(ix.Attention, statusAttention{"low", fmt.Sprintf("%d summaries are waiting for the local model.", sumPending), "session-index summarize"})
 	}
 	if free := ix.Counts["free_bytes"]; free > 64<<20 && free*50 > ix.SizeBytes {
@@ -235,6 +240,20 @@ func archiveStatus(ctx context.Context, st *store.Store, detail bool) (statusInd
 		ix.Detail = archiveDetail(ctx, db)
 	}
 	return ix, nil
+}
+
+// summariesCheck says whether summarizing is on, and what turned it off or narrowed it.
+func summariesCheck(cfg config.Config) statusCheck {
+	if !*cfg.Summarize.Enabled {
+		if cfg.Active.EnabledFromPreset {
+			return statusCheck{"summaries", "info", "off (preset " + cfg.Active.Name + ")"}
+		}
+		return statusCheck{"summaries", "info", "off (config)"}
+	}
+	if len(cfg.Summarize.Kinds) > 0 {
+		return statusCheck{"summaries", "info", "on, kinds " + strings.Join(cfg.Summarize.Kinds, ", ")}
+	}
+	return statusCheck{"summaries", "info", "on"}
 }
 
 func hasSeverity(a []statusAttention, s string) bool {

@@ -172,6 +172,14 @@ func TestDescribeAndPresetValues(t *testing.T) {
 	}
 }
 
+func TestGibText(t *testing.T) {
+	for b, want := range map[uint64]string{8 * gib: "8", 11*gib + gib*7/10: "11.7", 16*gib - 1: "16", 64 * gib: "64"} {
+		if got := gibText(b); got != want {
+			t.Errorf("%d: %s, want %s", b, got, want)
+		}
+	}
+}
+
 func TestRealProbeReadsRAM(t *testing.T) {
 	if r := totalRAM(); r < 256<<20 {
 		t.Fatalf("totalRAM() = %d on %s", r, runtime.GOOS)
