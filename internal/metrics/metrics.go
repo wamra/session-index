@@ -56,7 +56,7 @@ const (
 // event is one line of the log. Fields that do not apply are left out.
 type event struct {
 	T string `json:"t"` // RFC 3339, UTC
-	E string `json:"e"` // model | search | open
+	E string `json:"e"` // model | search | open | call
 
 	// model
 	Stage    string `json:"stage,omitempty"`
@@ -81,6 +81,14 @@ type event struct {
 
 	// search and open
 	IDs []string `json:"ids,omitempty"` // short hashes of result or opened ids
+
+	// savings: present only on events that carry a baseline (rv > 0)
+	Op    string `json:"op,omitempty"`     // call: which command
+	OutB  int64  `json:"out_b,omitempty"`  // bytes the command wrote to stdout
+	BaseB int64  `json:"base_b,omitempty"` // baseline bytes
+	BaseC int    `json:"base_c,omitempty"` // baseline tool calls
+	By    string `json:"by,omitempty"`     // caller: agent | human | lab | other
+	Rv    int    `json:"rv,omitempty"`     // baseline rule version
 }
 
 // Recorder appends events to one index's log.
@@ -239,6 +247,8 @@ type Search struct {
 	// Legs names, per result id, the legs that found it ("vector", "fts", ...).
 	// Leave it nil when the route already says so.
 	Legs map[string][]string
+	// Saving, when set, adds the savings data to the event.
+	Saving *Savings
 }
 
 // Search logs one search. It keeps no query text.
@@ -267,6 +277,9 @@ func (r *Recorder) Search(s Search) {
 			sort.Strings(sorted)
 			e.Legs[h] = strings.Join(sorted, "+")
 		}
+	}
+	if s.Saving != nil {
+		e.setSavings(*s.Saving)
 	}
 	r.write(e)
 }
@@ -331,20 +344,29 @@ func (r *Recorder) warn(msg string) {
 	r.Warn(msg + " (statistics only; the command is not affected)")
 }
 
-// trim drops the older half of the log. A line another command appends
+// trim drops the older half of the log, after folding the savings-bearing
+// events in it into the rollup file. It runs under a lock file; when another
+// process holds the lock, the trim is skipped. A line another command appends
 // between the read and the rename is lost: the log is statistics, not a record.
 func trim(path string) error {
+	release, ok := lockTrim(path)
+	if !ok {
+		return nil
+	}
+	defer release()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	half := len(b) / 2
-	i := strings.IndexByte(string(b[half:]), '\n')
-	if i < 0 {
+	cut := cutPoint(b)
+	if cut < 0 {
 		return nil
 	}
+	if err := foldRollup(path, b[:cut]); err != nil {
+		return err
+	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b[half+i+1:], 0o600); err != nil {
+	if err := os.WriteFile(tmp, b[cut:], 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
