@@ -364,8 +364,9 @@ func sweepRun(sig context.Context, args []string, out, errw io.Writer) int {
 	return 0
 }
 
-// enrich runs the enrichment pass (ingest.Enrich) and says what it did. It is
-// never fatal: what it could not do waits for the next run.
+// enrich runs the enrichment pass (ingest.Enrich, then ingest.EnrichToolCalls,
+// each with its own watermark) and says what it did. It is never fatal: what
+// it could not do waits for the next run.
 func enrich(ctx context.Context, st *store.Store, out, errw io.Writer) {
 	n, err := ingest.Enrich(ctx, st)
 	if n > 0 {
@@ -373,6 +374,14 @@ func enrich(ctx context.Context, st *store.Store, out, errw io.Writer) {
 	}
 	if err != nil {
 		fmt.Fprintf(errw, "enrich: %v\n", err)
+	}
+	// The flags pass failing must not hold back the tool calls, nor the reverse.
+	tc, err := ingest.EnrichToolCalls(ctx, st)
+	if tc > 0 {
+		fmt.Fprintf(out, "enriched %d tool calls\n", tc)
+	}
+	if err != nil {
+		fmt.Fprintf(errw, "enrich tool calls: %v\n", err)
 	}
 }
 

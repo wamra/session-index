@@ -172,3 +172,58 @@ func openTestDB(t *testing.T, db string) *sql.DB {
 	t.Cleanup(func() { st.Close() })
 	return st.DB()
 }
+
+func toolUseBlock(t *testing.T) json.RawMessage {
+	t.Helper()
+	code, out, e := runCLI(t, "status", "--json")
+	if code != 0 {
+		t.Fatalf("status %d %s", code, e)
+	}
+	var doc struct {
+		Indexes []struct {
+			ToolUse json.RawMessage `json:"tool_use"`
+		} `json:"indexes"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return doc.Indexes[0].ToolUse
+}
+
+func TestStatusToolUseBlock(t *testing.T) {
+	seedAssetsFixture(t)
+	if code, _, e := runCLI(t, "sweep"); code != 0 {
+		t.Fatalf("sweep %d %s", code, e)
+	}
+	a, b := toolUseBlock(t), toolUseBlock(t)
+	if len(a) == 0 || !bytes.Equal(a, b) {
+		t.Fatalf("block missing or two reads differ:\n%s\n%s", a, b)
+	}
+	var blk struct {
+		Rows []struct {
+			Class string `json:"class"`
+			Calls int    `json:"calls"`
+		} `json:"rows"`
+		IndexCalls struct {
+			Calls int `json:"calls"`
+		} `json:"index_calls"`
+	}
+	if err := json.Unmarshal(a, &blk); err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	for _, r := range blk.Rows {
+		calls[r.Class] += r.Calls
+	}
+	// The fixture calls Edit and `go build`.
+	if calls["other"] != 2 || blk.IndexCalls.Calls != 0 {
+		t.Fatalf("rows %+v", blk.Rows)
+	}
+}
+
+func TestStatusWithoutToolCallsOmitsToolUse(t *testing.T) {
+	savingsFixture(t, "agent")
+	if tu := toolUseBlock(t); len(tu) != 0 {
+		t.Fatalf("block on an archive without tool calls: %s", tu)
+	}
+}

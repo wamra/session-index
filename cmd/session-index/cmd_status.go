@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wamra/session-index/internal/config"
+	"github.com/wamra/session-index/internal/ingest"
 	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/store"
@@ -72,7 +73,10 @@ type statusIndex struct {
 	Search *metrics.SearchStats `json:"search,omitempty"`
 	// Savings says what search, show and the other index calls saved against a fixed baseline (see metrics/savings.go).
 	Savings *metrics.SavingsStats `json:"savings,omitempty"`
-	Detail  map[string]any        `json:"detail,omitempty"`
+	// ToolUse says what the archive knows about the tools agents called and what followed calls of the indexes.
+	// It is a cached aggregate the enrichment pass refreshes; absent while the archive has no tool calls.
+	ToolUse *ingest.ToolUseBlock `json:"tool_use,omitempty"`
+	Detail  map[string]any       `json:"detail,omitempty"`
 }
 
 type statusDoc struct {
@@ -240,6 +244,7 @@ func archiveStatus(ctx context.Context, st *store.Store, detail bool) (statusInd
 		ix.State = "ok"
 	}
 	statusModels(ctx, st, &ix)
+	ix.ToolUse = ingest.ReadToolUse(ctx, db)
 	if detail {
 		ix.Detail = archiveDetail(ctx, db)
 	}
