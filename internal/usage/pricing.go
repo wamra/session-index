@@ -313,6 +313,16 @@ func Normalize(model string) string {
 	return versionSuffix.ReplaceAllString(m, "")
 }
 
+// BuiltinRates are the built-in list prices of model, in USD per million
+// tokens, for uncached input and for input read from the cache. ok is false
+// for a model the built-in table does not know. The config's prices, a
+// long-context tier and the fast multiplier are not applied: it is the plain
+// rate card.
+func BuiltinRates(model string) (in, cacheRead float64, ok bool) {
+	r, ok := builtin[Normalize(model)]
+	return r.in, r.read, ok
+}
+
 // IsClaude reports whether model is a Claude model. Other models (local
 // runtimes) cost nothing unless the config prices them.
 func IsClaude(model string) bool { return strings.HasPrefix(Normalize(model), "claude-") }
