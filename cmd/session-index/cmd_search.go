@@ -221,7 +221,13 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 		route = "fts-fallback"
 	}
 	if ex == nil { // an explained search is a test query: it stays out of the statistics
-		logSearch(metricsFor(st, errw), asked, route, *k, time.Since(started), timing, hits)
+		// Logged on the way out, after the answer is written, so the event
+		// can say how many bytes the answer was.
+		cw, by, took := metrics.NewCountingWriter(out), callerTag(out), time.Since(started)
+		out = cw
+		defer func() {
+			logSearch(metricsFor(st, errw), asked, route, *k, took, timing, hits, searchSaving(hits, cw.N(), by))
+		}()
 	}
 	if *asJSON {
 		jh := make([]jsonHit, 0, len(hits))
@@ -265,11 +271,11 @@ func cmdSearch(args []string, out, errw io.Writer) int {
 
 // logSearch notes one answered search in the metrics log: its mode, route,
 // timings and the hashed ids of the sessions it returned, never the query.
-func logSearch(rec *metrics.Recorder, asked, route string, k int, dur time.Duration, timing search.Timing, hits []search.Hit) {
+func logSearch(rec *metrics.Recorder, asked, route string, k int, dur time.Duration, timing search.Timing, hits []search.Hit, saving metrics.Savings) {
 	if rec == nil {
 		return
 	}
-	s := metrics.Search{Mode: asked, Route: route, K: k, Dur: dur, Embedded: timing.Embedded, EmbedDur: timing.Embed}
+	s := metrics.Search{Mode: asked, Route: route, K: k, Dur: dur, Embedded: timing.Embedded, EmbedDur: timing.Embed, Saving: &saving}
 	for _, h := range hits {
 		s.IDs = append(s.IDs, h.SessionID)
 		if len(h.Legs) > 0 {
@@ -280,6 +286,27 @@ func logSearch(rec *metrics.Recorder, asked, route string, k int, dur time.Durat
 		}
 	}
 	rec.Search(s)
+}
+
+// searchSaving is the savings data of a search that wrote outBytes to stdout:
+// what a grep over the transcript lines would have put into context (see
+// metrics.BaselineLines), measured with the archived length of the record
+// behind each hit, best first. A hit on a file kept whole (a plan, a memory
+// file) has no line length; the stored text of the hit, the chunk the search
+// matched, stands in for what a grep would have printed from it.
+func searchSaving(hits []search.Hit, outBytes int64, by string) metrics.Savings {
+	lens := make([]int64, 0, len(hits))
+	for _, h := range hits {
+		n := h.ByteLen
+		if n <= 0 {
+			n = int64(len(h.Chunk))
+		}
+		if n > 0 {
+			lens = append(lens, n)
+		}
+	}
+	b, c := metrics.BaselineLines(lens)
+	return metrics.Savings{OutB: outBytes, BaseB: b, BaseC: c, By: by}
 }
 
 // openSearchStore opens the own archive read-only (see openReadOnly): search
@@ -337,7 +364,11 @@ func cmdShow(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, err)
 		return 1
 	}
-	metricsFor(st, errw).Opened(sid) // a search result that gets opened was a useful one
+	// A search result that gets opened was a useful one. Logged on the way
+	// out, after the text is written, so the event can say how many bytes it was.
+	cw, by := metrics.NewCountingWriter(out), callerTag(out)
+	out = cw
+	defer func() { metricsFor(st, errw).OpenedSaving(metrics.Savings{OutB: cw.N(), By: by}, sid) }()
 	if _, rel := paths.SplitDocSession(sid); rel != "" {
 		return showDoc(ctx, st, sid, rel, out, errw)
 	}

@@ -102,6 +102,10 @@ type Hit struct {
 	// body, hook feedback). Empty otherwise, and for an archive without the
 	// message flags.
 	Tag string
+	// ByteLen is the archived length of the record the hit text comes from
+	// (records.byte_len). 0 for a hit on a file kept whole (a plan, a memory
+	// file): that record carries no line.
+	ByteLen int64
 	// Legs names the legs that found the hit when the search ran both
 	// ("vector", "fts"): hybrid mode. Empty when one leg answered alone, which
 	// the route already says.
@@ -1003,7 +1007,7 @@ func details(ctx context.Context, src *source, ranked []cand) (map[int64]Hit, er
 			args = append(args, c.id)
 		}
 		rows, err := db.QueryContext(ctx, `SELECT c.id, c.session_id, COALESCE(s.project,''), `+src.profileExpr()+`, COALESCE(NULLIF(s.custom_title,''), s.title, ''),
-			c.text, COALESCE(c.ts,''), COALESCE(c.role,''), COALESCE(c.kind,''), COALESCE(r.uuid,''), `+src.tagExpr("c.record_id")+`
+			c.text, COALESCE(c.ts,''), COALESCE(c.role,''), COALESCE(c.kind,''), COALESCE(r.uuid,''), `+src.tagExpr("c.record_id")+`, `+byteLenExpr+`
 			FROM chunks c LEFT JOIN sessions s ON s.session_id = c.session_id LEFT JOIN records r ON r.id = c.record_id WHERE c.id IN (`+ph+`)`, args...)
 		if err != nil {
 			return nil, err
@@ -1011,7 +1015,7 @@ func details(ctx context.Context, src *source, ranked []cand) (map[int64]Hit, er
 		for rows.Next() {
 			var h Hit
 			var sid sql.NullString
-			if err := rows.Scan(&h.ChunkID, &sid, &h.Project, &h.Profile, &h.Title, &h.Chunk, &h.TS, &h.Role, &h.Kind, &h.UUID, &h.Tag); err != nil {
+			if err := rows.Scan(&h.ChunkID, &sid, &h.Project, &h.Profile, &h.Title, &h.Chunk, &h.TS, &h.Role, &h.Kind, &h.UUID, &h.Tag, &h.ByteLen); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -1027,6 +1031,10 @@ func details(ctx context.Context, src *source, ranked []cand) (map[int64]Hit, er
 	return byID, nil
 }
 
+// byteLenExpr is Hit.ByteLen of the record r: its archived line length. An
+// asset record (a plan, a memory file) carries no line and has 0.
+const byteLenExpr = `COALESCE(r.byte_len, 0)`
+
 // recordHits fills byID (keyed by the negative record id) with record-level
 // hits: session, kind, role and ts come from the record itself.
 func recordHits(ctx context.Context, src *source, recIDs []int64, byID map[int64]Hit) error {
@@ -1040,7 +1048,7 @@ func recordHits(ctx context.Context, src *source, recIDs []int64, byID map[int64
 			args[j] = r
 		}
 		rows, err := db.QueryContext(ctx, `SELECT r.id, COALESCE(r.session_id,''), COALESCE(s.project,''), `+src.profileExpr()+`, COALESCE(NULLIF(s.custom_title,''), s.title, ''),
-			COALESCE(r.ts,''), COALESCE(m.role, r.type, ''), COALESCE(f.kind,''), COALESCE(r.uuid,''), `+src.tagExpr("r.id")+`
+			COALESCE(r.ts,''), COALESCE(m.role, r.type, ''), COALESCE(f.kind,''), COALESCE(r.uuid,''), `+src.tagExpr("r.id")+`, `+byteLenExpr+`
 			FROM records r LEFT JOIN sessions s ON s.session_id = r.session_id
 			LEFT JOIN messages m ON m.record_id = r.id LEFT JOIN files f ON f.id = r.file_id
 			WHERE r.id IN (`+ph+`)`, args...)
@@ -1050,7 +1058,7 @@ func recordHits(ctx context.Context, src *source, recIDs []int64, byID map[int64
 		for rows.Next() {
 			var h Hit
 			var rid int64
-			if err := rows.Scan(&rid, &h.SessionID, &h.Project, &h.Profile, &h.Title, &h.TS, &h.Role, &h.Kind, &h.UUID, &h.Tag); err != nil {
+			if err := rows.Scan(&rid, &h.SessionID, &h.Project, &h.Profile, &h.Title, &h.TS, &h.Role, &h.Kind, &h.UUID, &h.Tag, &h.ByteLen); err != nil {
 				rows.Close()
 				return err
 			}

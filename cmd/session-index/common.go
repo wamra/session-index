@@ -24,6 +24,7 @@ import (
 	"github.com/wamra/session-index/internal/search"
 	"github.com/wamra/session-index/internal/store"
 	tokuse "github.com/wamra/session-index/internal/usage"
+	"golang.org/x/term"
 )
 
 func homeDir() string {
@@ -587,4 +588,11 @@ func drainOnce(ctx context.Context, st *store.Store, batch int, strict bool, out
 		fmt.Fprintf(errw, "embed: %v (embedded %d)\n", err, n)
 		return 1, false
 	}
+}
+
+// callerTag says who ran the command that writes to out, for the savings
+// ledger: SESSION_INDEX_CALLER, else CLAUDECODE, else whether out is a terminal.
+func callerTag(out io.Writer) string {
+	f, ok := out.(*os.File)
+	return metrics.Caller("SESSION_INDEX_CALLER", ok && term.IsTerminal(int(f.Fd())))
 }
