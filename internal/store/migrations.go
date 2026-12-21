@@ -47,6 +47,37 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	// One row per tool call, derived from the archived lines by the
+	// enrichment pass (internal/ingest/toolcalls.go), which fills it and keeps
+	// its own watermark. Nothing is filled here.
+	{id: 3, name: "tool calls", run: func(ctx context.Context, c *sql.Conn) error {
+		for _, q := range []string{
+			`CREATE TABLE IF NOT EXISTS tool_calls (
+				record_id INTEGER NOT NULL REFERENCES records(id),
+				idx INTEGER NOT NULL,
+				tool_use_id TEXT NOT NULL,
+				session_id TEXT NOT NULL,
+				ts TEXT,
+				name TEXT NOT NULL,
+				class TEXT NOT NULL,
+				input_bytes INTEGER NOT NULL,
+				result_bytes INTEGER,
+				PRIMARY KEY (record_id, idx),
+				UNIQUE (tool_use_id)
+			) WITHOUT ROWID`,
+			// The calls of a session in order, for the calls that follow one.
+			`CREATE INDEX IF NOT EXISTS tool_calls_session ON tool_calls(session_id, ts, record_id, idx)`,
+			// The calls still waiting for their result.
+			`CREATE INDEX IF NOT EXISTS tool_calls_unanswered ON tool_calls(record_id, idx) WHERE result_bytes IS NULL`,
+			// A result is found by the call it answers.
+			`CREATE INDEX IF NOT EXISTS tool_outputs_tool_use ON tool_outputs(tool_use_id) WHERE tool_use_id IS NOT NULL`,
+		} {
+			if _, err := c.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	}},
 }
 
 // MessageFlagCols are the columns of the "message flags" migration. A reader

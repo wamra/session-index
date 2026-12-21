@@ -240,3 +240,30 @@ func TestArchiveFromANewerVersion(t *testing.T) {
 	}
 	ro.Close()
 }
+
+func TestToolCallsMigrationCreatesTheTableOnAnEarlierArchive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`DROP TABLE tool_calls`, `DROP INDEX tool_outputs_tool_use`, `DELETE FROM migrations WHERE id=3`} {
+		if _, err := s.DB().Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	s.Checkpoint()
+	s.Close()
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	if err := s.DB().QueryRow(`SELECT count(*) FROM sqlite_master WHERE name IN ('tool_calls','tool_calls_session','tool_calls_unanswered','tool_outputs_tool_use')`).Scan(&n); err != nil || n != 4 {
+		t.Fatalf("tool_calls and its indexes: %d (%v)", n, err)
+	}
+	if got := migrationIDs(t, s.DB()); len(got) != len(migrations) {
+		t.Fatalf("recorded %v", got)
+	}
+}
