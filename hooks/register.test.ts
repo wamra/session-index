@@ -131,9 +131,10 @@ test('a session id cannot be an option', async ($, on) => {
 
 // The engine beneath the mod for the nudge tests: the binary answers `stdout`, and every toast and process call is kept.
 function world(on: On, stdout = 'ok') {
-  const seen = { argv: [] as (readonly string[])[], toasts: [] as string[] }
+  const seen = { argv: [] as (readonly string[])[], env: [] as (Record<string, string> | undefined)[], toasts: [] as string[] }
   on('process.run', (_, e) => {
     seen.argv.push(e.argv)
+    seen.env.push((e as { init?: { env?: Record<string, string> } }).init?.env)
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('tool.register', () => ({ value: {} }))
@@ -207,6 +208,27 @@ test('the system prompt gets one section, and none for the bare prompt', async (
   expect(full.sections.map((x) => x.id)).toEqual(['session-index:guidance'])
   const bare = await $.prompt.compose({ ...COMPOSE, traits: ['bare'] } as never)
   expect(bare.sections.length).toBe(0)
+})
+
+test('the tools run the binary as the agent, the slash commands and housekeeping do not', async ($, on) => {
+  const seen = world(on, 'answer')
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  const tagged = () => seen.env.at(-1)?.SESSION_INDEX_CALLER
+
+  for (const call of [
+    { tool: 'mcp__session-index__search', query: 'firewall' },
+    { tool: 'mcp__session-index__show', session_id: 'abcd1234' },
+    { tool: 'mcp__session-index__commands', query: 'goreleaser' },
+    { tool: 'mcp__session-index__files', path: 'main.go' },
+    { tool: 'mcp__session-index__open_items', brief: false },
+  ]) {
+    await $.tool.call(call as never)
+    expect(tagged()).toBe('agent')
+  }
+
+  await $.command.run({ command: 'sessions', args: 'show 1bbbb0c7' } as never)
+  expect(seen.argv.at(-1)?.slice(4)).toEqual(['show', '--n', '20', '--', '1bbbb0c7'])
+  expect(tagged()).toBeUndefined()
 })
 
 test('the show tool passes find to the binary', async ($, on) => {
