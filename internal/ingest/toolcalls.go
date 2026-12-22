@@ -21,7 +21,10 @@ const toolCallsKey = "tool_calls_through_v1"
 // id of the newest record it was computed from.
 const (
 	toolUseKey        = "tool_use_v1"
-	toolUseThroughKey = "tool_use_through_v1"
+	toolUseThroughKey = "tool_use_through_v2"
+	// toolUseThroughOld is the marker of the block before it held history.
+	// A block with only this marker is computed again once, without new records.
+	toolUseThroughOld = "tool_use_through_v1"
 )
 
 // afterWindow is how many calls after a call the look for reads goes.
@@ -182,6 +185,9 @@ type ToolUseBlock struct {
 	Rows        []ToolUseRow    `json:"rows"`
 	Calibration ToolUseCalib    `json:"calibration"`
 	IndexCalls  ToolUseIndexing `json:"index_calls"`
+	// History is the lookups of the indexes in the archive, with the savings
+	// baseline applied; left out when there are none.
+	History *ToolUseHistory `json:"history,omitempty"`
 }
 
 // ToolUseRow is one day and class of tool calls.
@@ -254,7 +260,7 @@ func RefreshToolUse(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if block == nil {
-		_, err := db.ExecContext(ctx, `DELETE FROM meta WHERE key IN (?,?)`, toolUseKey, toolUseThroughKey)
+		_, err := db.ExecContext(ctx, `DELETE FROM meta WHERE key IN (?,?,?)`, toolUseKey, toolUseThroughKey, toolUseThroughOld)
 		return err
 	}
 	b, err := json.Marshal(block)
@@ -270,6 +276,9 @@ func RefreshToolUse(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)`, toolUseThroughKey, strconv.FormatInt(top, 10)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, toolUseThroughOld); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -437,5 +446,8 @@ func computeToolUse(ctx context.Context, db *sql.DB) (*ToolUseBlock, error) {
 		out.PriceIn, out.PriceCacheRead = &in, &read
 	}
 	b.IndexCalls = out
+	if b.History, err = computeHistory(ctx, db); err != nil {
+		return nil, err
+	}
 	return b, nil
 }

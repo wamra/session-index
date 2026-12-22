@@ -189,7 +189,10 @@ func TestToolUseBlockValues(t *testing.T) {
 		`"calibration":{"grep_b_mean":110,"read_b_mean":300,"reads_after_grep_mean":0.5,"grep_calls":2,"read_calls":3},` +
 		// t3: the reads t4 and t5 (600 B), then the grep t6 stops the look. Responses after t3's own: msg_4 .. msg_10.
 		// claude-opus-4-8 is priced at 5 in, 0.50 cache read.
-		`"index_calls":{"calls":1,"result_b_mean":50,"reads_after_mean":2,"read_b_after_mean":600,"turns_after_mean":7,"price_in_usd_per_mtok":5,"price_cache_read_usd_per_mtok":0.5}}`
+		`"index_calls":{"calls":1,"result_b_mean":50,"reads_after_mean":2,"read_b_after_mean":600,"turns_after_mean":7,"price_in_usd_per_mtok":5,"price_cache_read_usd_per_mtok":0.5},` +
+		// t3 is the one lookup: session-index search, 50 B, baseline 2298 + 3513 over 2 calls.
+		`"history":{"rule":1,"params":{"grep_bytes":2298,"read_cap":3513,"read_files":1},"skipped_test_builds":0,"rows":[` +
+		`{"hour":"2026-01-01T00","plugin":"session-index","op":"search","calls":1,"zero":0,"out_b":50,"base_b":5811,"base_c":2}]}}`
 	if string(got) != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
