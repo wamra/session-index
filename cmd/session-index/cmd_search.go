@@ -88,9 +88,9 @@ func (r *repeatFlag) String() string     { return strings.Join(*r, ",") }
 func (r *repeatFlag) Set(v string) error { *r = append(*r, v); return nil }
 
 // peerName labels an explicit archive path: <profile> for
-// <profile>/cache/session-archive/archive.db (or archive.sqlite), else the file stem.
+// <profile>/cache/session-archive/sessions.db (or an old name), else the file stem.
 func peerName(p string) string {
-	for _, rel := range []string{paths.ArchiveRel, paths.LegacyArchiveRel} {
+	for _, rel := range paths.Rels {
 		suffix := string(filepath.Separator) + rel
 		if strings.HasSuffix(p, suffix) {
 			return filepath.Base(strings.TrimSuffix(p, suffix))
@@ -102,7 +102,7 @@ func peerName(p string) string {
 
 // searchPeers lists the peer archives to search: SESSION_INDEX_PEERS
 // (colon-separated paths) or paths.peers of config.json replaces automatic discovery of
-// <profiles>/*/cache/session-archive/archive.db (or archive.sqlite); --db paths are added.
+// <profiles>/*/cache/session-archive/sessions.db (or an old name); --db paths are added.
 func searchPeers(extra []string, errw io.Writer) []paths.Peer {
 	var peers []paths.Peer
 	if list := resolvedPaths().Peers; len(list) > 0 {

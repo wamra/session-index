@@ -15,6 +15,7 @@ import (
 	"github.com/ncruces/go-sqlite3"
 	_ "github.com/ncruces/go-sqlite3/vfs/adiantum"
 	"github.com/wamra/session-index/internal/keys"
+	"github.com/wamra/session-index/internal/paths"
 )
 
 // An encrypted archive is the same SQLite database stored through the
@@ -71,7 +72,7 @@ var (
 
 // MarkerPath is the marker file an encrypt or decrypt run keeps next to the
 // archive at path.
-func MarkerPath(path string) string { return path + ".migrating" }
+func MarkerPath(path string) string { return paths.SidecarBase(path) + ".migrating" }
 
 func checkMarker(path string) error {
 	m := MarkerPath(path)

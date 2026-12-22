@@ -503,7 +503,7 @@ test('settings the binary refuses are reported and tried again next session', { 
 })
 
 test('a plaintext archive is announced at most every 30 days', async ($, on) => {
-  const seen = world(on, 'db: /x/archive.db (1.0 MiB)\nencryption: off (plaintext archive)\n')
+  const seen = world(on, 'db: /x/sessions.db (1.0 MiB)\nencryption: off (plaintext archive)\n')
   const clock = mock.clock(on, { now: Date.parse('2026-01-20T12:00:00Z') })
   mock.store(on)
   const start = () => $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })

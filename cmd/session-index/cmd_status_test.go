@@ -29,7 +29,7 @@ func TestStatusJSON(t *testing.T) {
 		t.Fatalf("envelope: %+v", doc)
 	}
 	ix := doc.Indexes[0]
-	if ix.Kind != "sessions" || ix.ID != "archive" || ix.Counts["sessions"] != 1 || ix.Counts["records"] == 0 || ix.SizeBytes == 0 {
+	if ix.Kind != "sessions" || ix.ID != "sessions" || ix.Counts["sessions"] != 1 || ix.Counts["records"] == 0 || ix.SizeBytes == 0 {
 		t.Fatalf("index: %+v", ix)
 	}
 	ids := []string{}
@@ -54,7 +54,7 @@ func TestStatusJSON(t *testing.T) {
 	}
 	// The text form names the archive and its stages.
 	code, out, _ = runCLI(t, "status")
-	if code != 0 || !strings.Contains(out, "archive:") || !strings.Contains(out, "Embedded") {
+	if code != 0 || !strings.Contains(out, "sessions:") || !strings.Contains(out, "Embedded") {
 		t.Fatalf("text: %d %q", code, out)
 	}
 }

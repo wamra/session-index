@@ -67,7 +67,7 @@
     "archive_path": {
       "type": "file",
       "title": "Archive file",
-      "description": "Where the archive database is (saved as paths.db). Leave empty for the default. Changing this does not move the archive: close every session and move the file first, or a new empty archive starts at the new place.",
+      "description": "Where the archive database is (saved as paths.db). Leave empty for the default: the existing database, or sessions.db in ~/.index on a new install. Changing this does not move the archive: close every session and move the file first, or a new empty archive starts at the new place.",
       "default": ""
     },
     "publish_enabled": {

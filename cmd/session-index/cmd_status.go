@@ -146,7 +146,7 @@ func printStatus(out io.Writer, doc statusDoc) {
 
 func archiveStatus(ctx context.Context, st *store.Store, detail bool) (statusIndex, error) {
 	db := st.DB()
-	ix := statusIndex{ID: "archive", Kind: "sessions", Path: st.Path(), SizeBytes: dbSize(st.Path()), Counts: map[string]int64{},
+	ix := statusIndex{ID: "sessions", Kind: "sessions", Path: st.Path(), SizeBytes: dbSize(st.Path()), Counts: map[string]int64{},
 		Checks: []statusCheck{}, Attention: []statusAttention{}, Running: runningJobs(st.Path())}
 	n := func(q string) int64 {
 		var v sql.NullInt64

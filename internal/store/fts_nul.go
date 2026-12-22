@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/wamra/session-index/internal/filelock"
+	"github.com/wamra/session-index/internal/paths"
 )
 
 // Text containing a NUL byte is tokenized differently by the SQLite of the
@@ -377,11 +378,11 @@ var ftsRebuildRuns, ftsRebuildTables atomic.Int64
 
 // FTSRebuildLockPath is the lock held by the process rebuilding the FTS5
 // tables of the archive at path.
-func FTSRebuildLockPath(path string) string { return path + ".ftsrebuild.lock" }
+func FTSRebuildLockPath(path string) string { return paths.SidecarBase(path) + ".ftsrebuild.lock" }
 
 // FTSRebuildFailedPath records the last failed FTS rebuild of the archive at
 // path (time and error); its age gates the next attempt.
-func FTSRebuildFailedPath(path string) string { return path + ".ftsrebuild-failed" }
+func FTSRebuildFailedPath(path string) string { return paths.SidecarBase(path) + ".ftsrebuild-failed" }
 
 // ensureFTSRebuilt marks a new archive, or rebuilds the FTS5 tables of an
 // existing one once (see the top of this file), without ever failing the

@@ -6,49 +6,59 @@ import (
 	"sort"
 )
 
-// Archive file names. New archives are archive.db; archives created before the
-// rename keep working under their old name and are never renamed automatically.
+// Database file names. A new database is sessions.db. Earlier versions wrote
+// archive.db and, before that, archive.sqlite; either is renamed when a
+// writing command has it to itself (store.RenameToSessions).
 const (
-	ArchiveName       = "archive.db"
+	ArchiveName       = "sessions.db"
+	OldArchiveName    = "archive.db"
 	LegacyArchiveName = "archive.sqlite"
 )
 
-// ArchiveRel is the archive database location relative to a profile dir.
+// OldNames are the names a database had in earlier versions, newest first.
+var OldNames = []string{OldArchiveName, LegacyArchiveName}
+
+// ArchiveRel is the database location relative to a profile dir.
 var ArchiveRel = filepath.Join("cache", "session-archive", ArchiveName)
 
-// LegacyArchiveRel is the location used by archives created before the rename.
-var LegacyArchiveRel = filepath.Join("cache", "session-archive", LegacyArchiveName)
+// OldArchiveRel and LegacyArchiveRel are the locations under the old names.
+var (
+	OldArchiveRel    = filepath.Join("cache", "session-archive", OldArchiveName)
+	LegacyArchiveRel = filepath.Join("cache", "session-archive", LegacyArchiveName)
+)
 
-// ArchivePath returns the archive file in dir: archive.db when it exists, else
-// an existing archive.sqlite, else archive.db (the default for a new archive).
+// Rels lists every relative location, the current name first.
+var Rels = []string{ArchiveRel, OldArchiveRel, LegacyArchiveRel}
+
+// ArchivePath returns the database in dir: the first of sessions.db,
+// archive.db and archive.sqlite that exists, else sessions.db.
 func ArchivePath(dir string) string {
-	db := filepath.Join(dir, ArchiveName)
-	if _, err := os.Stat(db); err == nil {
-		return db
-	}
-	old := filepath.Join(dir, LegacyArchiveName)
-	if _, err := os.Stat(old); err == nil {
+	if old := halfRenamed(dir); old != "" {
 		return old
+	}
+	db := filepath.Join(dir, ArchiveName)
+	for _, n := range append([]string{ArchiveName}, OldNames...) {
+		if p := filepath.Join(dir, n); exists(p) {
+			return p
+		}
 	}
 	return db
 }
 
 // IndexDirName is the folder under the home directory where a new archive is
-// created: ~/.index/archive.db.
+// created: ~/.index/sessions.db.
 const IndexDirName = ".index"
 
-// DefaultArchive picks the archive when nothing is configured: an existing
-// archive wins (~/.index first, then the older cache/session-archive folder of
-// claudeDir, each as archive.db or archive.sqlite); with none, the new default
-// ~/.index/archive.db. Nothing is moved or renamed.
+// DefaultArchive picks the database when nothing is configured: an existing
+// one wins (~/.index first, then the older cache/session-archive folder of
+// claudeDir, see ArchivePath); with none, the new default ~/.index/sessions.db.
 func DefaultArchive(home, claudeDir string) string {
-	fresh := filepath.Join(home, IndexDirName, ArchiveName)
 	for _, dir := range []string{filepath.Join(home, IndexDirName), filepath.Join(claudeDir, "cache", "session-archive")} {
-		if p := ArchivePath(dir); p != filepath.Join(dir, ArchiveName) || exists(p) {
+		if p := ArchivePath(dir); exists(p) {
 			return p
 		}
 	}
-	return fresh
+	return filepath.Join(home, IndexDirName, ArchiveName)
 }
 
 func exists(p string) bool {
@@ -79,12 +89,12 @@ func ProfileRoots(profilesDir string) []Peer {
 	return glob(profilesDir, "projects", true, "")
 }
 
-// DiscoverPeers lists each <profilesDir>/*/cache/session-archive/archive.db
-// (or, for an older archive, archive.sqlite) file, excluding the profile named own.
+// DiscoverPeers lists each <profilesDir>/*/cache/session-archive/sessions.db
+// (or, for an older database, archive.db or archive.sqlite) file, excluding the profile named own.
 func DiscoverPeers(profilesDir, own string) []Peer {
 	have := map[string]bool{}
 	var out []Peer
-	for _, rel := range []string{ArchiveRel, LegacyArchiveRel} {
+	for _, rel := range Rels {
 		for _, p := range glob(profilesDir, rel, false, own) {
 			if !have[p.Name] {
 				have[p.Name] = true

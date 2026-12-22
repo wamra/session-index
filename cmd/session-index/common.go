@@ -290,6 +290,7 @@ func openStoreWith(p string, allowDimsChange bool, notes io.Writer) (*store.Stor
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return nil, err
 	}
+	p = renameDatabase(p, notes)
 	_, existing := os.Stat(p)
 	cfg, err := loadConfig()
 	if err != nil {

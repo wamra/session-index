@@ -16,6 +16,7 @@ import (
 
 	"github.com/ncruces/go-sqlite3"
 	"github.com/wamra/session-index/internal/filelock"
+	"github.com/wamra/session-index/internal/paths"
 )
 
 // Archives written by earlier versions keep chunk_vec as a sqlite-vec "vec0"
@@ -564,11 +565,11 @@ var legacyConvertAttempts atomic.Int64
 
 // VecConvertLockPath is the lock held by the process converting the vec0
 // table of the archive at path.
-func VecConvertLockPath(path string) string { return path + ".vecconvert.lock" }
+func VecConvertLockPath(path string) string { return paths.SidecarBase(path) + ".vecconvert.lock" }
 
 // VecConvertFailedPath records the last failed vec0 conversion of the archive
 // at path (time and error); its age gates the next attempt.
-func VecConvertFailedPath(path string) string { return path + ".vecconvert-failed" }
+func VecConvertFailedPath(path string) string { return paths.SidecarBase(path) + ".vecconvert-failed" }
 
 // convertLegacyVec converts a vec0 chunk_vec once, without ever failing the
 // open. Only one process tries at a time: an open that finds the lock taken

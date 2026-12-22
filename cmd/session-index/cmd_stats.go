@@ -697,19 +697,19 @@ func warnCloudOnce(dbFile string, errw io.Writer) {
 	_ = os.WriteFile(marker, []byte("cloud-sync warning shown\n"), 0o600)
 }
 
-// otherArchive returns the sibling archive file that is not in use, when both
-// archive.db and archive.sqlite exist next to each other.
+// otherArchive returns a sibling database file that is not in use, when the
+// folder holds more than one: another file under another of the names, not the
+// link a renamed database left behind.
 func otherArchive(used string) string {
 	dir := filepath.Dir(used)
-	for _, n := range []string{paths.ArchiveName, paths.LegacyArchiveName} {
+	mine, err := os.Stat(used)
+	if err != nil {
+		return ""
+	}
+	for _, n := range append([]string{paths.ArchiveName}, paths.OldNames...) {
 		p := filepath.Join(dir, n)
-		if p == used {
-			continue
-		}
-		if _, err := os.Stat(p); err == nil {
-			if _, err := os.Stat(used); err == nil {
-				return p
-			}
+		if fi, err := os.Stat(p); err == nil && p != used && !os.SameFile(mine, fi) {
+			return p
 		}
 	}
 	return ""

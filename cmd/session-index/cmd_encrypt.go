@@ -399,6 +399,10 @@ func doctorEncryption(p string, out io.Writer) {
 	}
 	if e.State == store.FileOpaque {
 		left, _ := filepath.Glob(p + ".plaintext-*")
+		if old := paths.SidecarBase(p); old != p { // copies made before the rename
+			more, _ := filepath.Glob(old + ".plaintext-*")
+			left = append(left, more...)
+		}
 		for _, l := range left {
 			fmt.Fprintf(out, "WARNING: plaintext copy of the archive still present: %s (%s)\n", l, humanBytes(dbSize(l)))
 		}

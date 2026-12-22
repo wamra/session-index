@@ -97,7 +97,7 @@ func Path(home string, getenv func(string) string) string {
 // ResolvePaths returns the effective locations: environment over file over
 // default, with "~" expanded. The transcripts and asset folders default
 // under claude_dir; the archive is an existing one (see paths.DefaultArchive) or,
-// for a new install, ~/.index/archive.db.
+// for a new install, ~/.index/sessions.db.
 func (c Config) ResolvePaths(home string, getenv func(string) string) Paths {
 	getenv = WithLegacy(getenv)
 	exp := func(p string) string {
@@ -123,7 +123,7 @@ func (c Config) ResolvePaths(home string, getenv func(string) string) Paths {
 	if p.ClaudeDir == "" {
 		p.ClaudeDir = filepath.Join(home, ".claude")
 	}
-	p.DB = pick("SESSION_INDEX_DB", c.Paths.DB, paths.DefaultArchive(home, p.ClaudeDir))
+	p.DB = paths.Canonical(pick("SESSION_INDEX_DB", c.Paths.DB, paths.DefaultArchive(home, p.ClaudeDir)))
 	p.Root = pick("SESSION_INDEX_ROOT", c.Paths.Root, filepath.Join(p.ClaudeDir, "projects"))
 	p.KeyDir = pick("SESSION_INDEX_KEY_DIR", c.Paths.KeyDir, filepath.Join(home, ".config", "session-index", "keys"))
 	p.Profile = c.Paths.Profile

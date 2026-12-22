@@ -110,7 +110,8 @@ func TestClassifyAssetMatrix(t *testing.T) {
 
 // With nothing configured the archive in use is an existing one: the home
 // index folder before the older cache folder, archive.db before
-// archive.sqlite in each; without any, a new archive.db in the index folder.
+// archive.sqlite in each; without any, a new sessions.db in the index folder.
+// (sessions.db beside an old name is TestArchivePath's.)
 // Full factorial: 4 x 4 is small and the two folders interact.
 var defaultArchiveMatrix = matrixtest.Matrix{
 	Name: "default archive location",
@@ -140,7 +141,7 @@ func TestDefaultArchiveMatrix(t *testing.T) {
 			}
 			return "archive.db"
 		}
-		want := filepath.Join(dirs["index-folder"], "archive.db")
+		want := filepath.Join(dirs["index-folder"], "sessions.db")
 		switch {
 		case !c.Is("index-folder", "none"):
 			want = filepath.Join(dirs["index-folder"], name("index-folder"))
