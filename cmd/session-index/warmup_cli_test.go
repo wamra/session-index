@@ -23,7 +23,10 @@ type warmOllama struct {
 	installed map[string]bool
 	loaded    map[string]bool
 	loadDelay time.Duration
-	calls     []string // "tags", "ps", "warm", "chat", "embed"
+	// chat, when set, may answer a chat request that carries messages: it
+	// returns true once it has written the reply. It runs without the lock held.
+	chat  func(rw http.ResponseWriter, r *http.Request, body []byte) bool
+	calls []string // "tags", "ps", "warm", "chat", "embed"
 }
 
 func newWarmOllama(t *testing.T) *warmOllama {
@@ -83,6 +86,14 @@ func newWarmOllama(t *testing.T) *warmOllama {
 				return
 			}
 			w.calls = append(w.calls, "chat")
+			if hook := w.chat; hook != nil {
+				w.mu.Unlock()
+				handled := hook(rw, r, body)
+				w.mu.Lock()
+				if handled {
+					return
+				}
+			}
 			fmt.Fprint(rw, `{"message":{"content":"Build output listing zorblax lines."}}`)
 		default:
 			rw.WriteHeader(404)
