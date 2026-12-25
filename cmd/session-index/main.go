@@ -47,7 +47,7 @@ func init() {
 		"backfill":        {cmdBackfill, "backfill [--root DIR] [--profile NAME] [--embed] [--embed-deadline 20m]"},
 		"ingest":          {cmdIngest, "ingest (--transcript PATH | --stdin-hook) [--profile NAME] [--embed]"},
 		"sweep":           {cmdSweep, "sweep [--root DIR --profile NAME | --all-profiles] [--embed]"},
-		"embed":           {cmdEmbed, "embed [--batch 128] [--max N] [--summarize-budget 45s]"},
+		"embed":           {cmdEmbed, "embed [--batch 128] [--max N] [--summarize-budget 10m]"},
 		"search":          {cmdSearch, "search [--] QUERY [--mode auto|vector|fts|hybrid] [--k 10] [--since 7d|24h|YYYY-MM-DD] [--project SUBSTR] [--role user|assistant] [--kind main|subagent|workflow|plan] [--profile NAME] [--per-session N] [--oldest] [--db PATH]... [--json]"},
 		"publish":         {cmdPublish, "publish [--dir DIR] | publish init [--dir DIR] [--import KEYFILE] | publish status"},
 		"open":            {cmdOpen, "open [--project SUBSTR | --session ID] [--sessions 3] [--brief] [--model NAME]"},

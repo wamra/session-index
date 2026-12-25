@@ -65,9 +65,9 @@ func TestPresetEffects(t *testing.T) {
 		hook    time.Duration
 	}{
 		{"lite", false, "", 10 * time.Minute, 0},
-		{"standard", true, "file_change,asset", 10 * time.Minute, 45 * time.Second},
-		{"full", true, "", 30 * time.Minute, 45 * time.Second},
-		{"custom", true, "", 10 * time.Minute, 45 * time.Second},
+		{"standard", true, "file_change,asset", 10 * time.Minute, 10 * time.Minute},
+		{"full", true, "", 30 * time.Minute, 30 * time.Minute},
+		{"custom", true, "", 10 * time.Minute, 10 * time.Minute},
 	} {
 		cfg := loadWith(t, `{}`, map[string]string{"SESSION_INDEX_PRESET": c.preset})
 		r := cfg.Resolved()

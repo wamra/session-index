@@ -131,7 +131,7 @@ func TestPresetBudgets(t *testing.T) {
 	for _, c := range []struct {
 		preset       string
 		manual, hook time.Duration
-	}{{"lite", 10 * time.Minute, 0}, {"standard", 10 * time.Minute, 45 * time.Second}, {"full", 30 * time.Minute, 45 * time.Second}, {"custom", 10 * time.Minute, 45 * time.Second}} {
+	}{{"lite", 10 * time.Minute, 0}, {"standard", 10 * time.Minute, 10 * time.Minute}, {"full", 30 * time.Minute, 30 * time.Minute}, {"custom", 10 * time.Minute, 10 * time.Minute}} {
 		useConfig(t, "")
 		usePreset(t, c.preset)
 		if got := manualSummarizeBudget(); got != c.manual {

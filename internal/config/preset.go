@@ -31,7 +31,7 @@ const (
 const (
 	defaultManualBudget = 10 * time.Minute
 	fullManualBudget    = 30 * time.Minute
-	defaultHookBudget   = 45 * time.Second
+	defaultHookBudget   = 10 * time.Minute
 )
 
 // Machine is what the auto rule looks at.
@@ -94,7 +94,7 @@ func presetNamed(name string) PresetInfo {
 	case PresetStandard:
 		p.SummarizeEnabled, p.SummarizeKinds = &on, []string{"file_change", "asset"}
 	case PresetFull:
-		p.SummarizeEnabled, p.ManualBudget = &on, fullManualBudget
+		p.SummarizeEnabled, p.ManualBudget, p.HookBudget = &on, fullManualBudget, fullManualBudget
 	}
 	return p
 }
