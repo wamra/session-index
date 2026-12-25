@@ -45,7 +45,8 @@ func generate(ctx context.Context, c provider.Summarizer, system, user string, m
 	s, err := c.Summarize(provider.WithUsage(ctx, &usage), system, user, maxTokens)
 	call := metrics.Call{Stage: metrics.StageSummarize, Model: c.Fingerprint(), Items: 1, CharsIn: len(system) + len(user), CharsOut: len(s),
 		TokIn: usage.In.Load(), TokOut: usage.Out.Load(), Start: start, Dur: time.Since(start)}
-	if err != nil {
+	// A call the run itself ended (budget, deadline, stop) did not fail.
+	if err != nil && ctx.Err() == nil {
 		call.Failed = 1
 	}
 	metrics.From(ctx).Model(call)

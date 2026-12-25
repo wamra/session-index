@@ -72,13 +72,13 @@ func givenParked(t *testing.T, st *store.Store, kind, reason string) Target {
 	var args []any
 	switch kind {
 	case KindTool:
-		q, args = `INSERT INTO summaries(record_id, idx, text, model, created_at) VALUES(?,?,'',?,'2026-01-01T00:00:00Z')`, []any{tg.RecordID, tg.Idx}
+		q, args = `INSERT INTO summaries(record_id, idx, text, model, created_at, status, fail_reason) VALUES(?,?,'',?,'2026-01-01T00:00:00Z','failed',?)`, []any{tg.RecordID, tg.Idx}
 	case KindAsset:
-		q, args = `INSERT INTO summaries(asset_id, text, model, created_at) VALUES(?,'',?,'2026-01-01T00:00:00Z')`, []any{tg.AssetID}
+		q, args = `INSERT INTO summaries(asset_id, text, model, created_at, status, fail_reason) VALUES(?,'',?,'2026-01-01T00:00:00Z','failed',?)`, []any{tg.AssetID}
 	case KindChange:
-		q, args = `INSERT INTO summaries(change_id, text, model, created_at) VALUES(?,'',?,'2026-01-01T00:00:00Z')`, []any{tg.ChangeID}
+		q, args = `INSERT INTO summaries(change_id, text, model, created_at, status, fail_reason) VALUES(?,'',?,'2026-01-01T00:00:00Z','failed',?)`, []any{tg.ChangeID}
 	}
-	if _, err := st.DB().Exec(q, append(args, "failed:"+reason)...); err != nil {
+	if _, err := st.DB().Exec(q, append(args, stepFingerprint, reason)...); err != nil {
 		t.Fatal(err)
 	}
 	return tg
@@ -102,8 +102,8 @@ func whenRun(t *testing.T, st *store.Store, c provider.Summarizer, kinds ...stri
 
 // summaryRow is the stored outcome of the fixture's item of one kind.
 type summaryRow struct {
-	found       bool
-	text, model string
+	found                       bool
+	text, model, status, reason string
 }
 
 // thenSummaryRow reads the summaries row of the fixture's item of kind.
@@ -111,7 +111,7 @@ func thenSummaryRow(t *testing.T, st *store.Store, kind string) summaryRow {
 	t.Helper()
 	col := map[string]string{KindTool: "record_id", KindAsset: "asset_id", KindChange: "change_id"}[kind]
 	var r summaryRow
-	err := st.DB().QueryRow(`SELECT COALESCE(text,''), COALESCE(model,'') FROM summaries WHERE `+col+` IS NOT NULL`).Scan(&r.text, &r.model)
+	err := st.DB().QueryRow(`SELECT COALESCE(text,''), COALESCE(model,''), status, COALESCE(fail_reason,'') FROM summaries WHERE `+col+` IS NOT NULL`).Scan(&r.text, &r.model, &r.status, &r.reason)
 	switch err {
 	case nil:
 		r.found = true

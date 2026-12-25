@@ -229,7 +229,7 @@ func TestCLISummarizeThroughOpenAIAndDisabled(t *testing.T) {
 	st, _ := store.OpenReadOnly(dbPath())
 	defer st.Close()
 	var model string
-	if err := st.DB().QueryRow(`SELECT model FROM summaries WHERE model NOT LIKE 'failed:%' LIMIT 1`).Scan(&model); err != nil || model != "openai:chat-model" {
+	if err := st.DB().QueryRow(`SELECT model FROM summaries WHERE status='ok' LIMIT 1`).Scan(&model); err != nil || model != "openai:chat-model" {
 		t.Fatalf("summaries.model = %q (%v)", model, err)
 	}
 	useConfig(t, fmt.Sprintf(`{"embed":{"provider":"openai","base_url":%q,"model":"emb-model"},"summarize":{"enabled":false}}`, srv.URL))
@@ -504,7 +504,7 @@ func TestCLISummarizeDailyCapStopsExitsZeroAndDoctorShowsUsage(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "summarized 0 items") || !strings.Contains(out, "daily cap reached") {
 		t.Fatalf("second run %d %q %q", code, out, e)
 	}
-	if countOf(t, `SELECT count(*) FROM summaries WHERE model='failed:%'`) != 0 || pending == 0 {
+	if countOf(t, `SELECT count(*) FROM summaries WHERE status='failed'`) != 0 || pending == 0 {
 		t.Fatal("capped items must stay pending, not parked")
 	}
 	code, out, e = runCLI(t, "embed")

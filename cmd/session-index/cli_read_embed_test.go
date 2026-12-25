@@ -130,7 +130,7 @@ func TestCLIEmbedThenSummarizeWithinTheBudget(t *testing.T) {
 	thenExit(t, whenRun(t, "sweep"), 0)
 	r := whenRun(t, "embed", "--summarize-budget", "1m")
 	thenExit(t, r, 0)
-	done := countOf(t, `SELECT count(*) FROM summaries WHERE text<>'' AND model NOT LIKE 'failed:%'`)
+	done := countOf(t, `SELECT count(*) FROM summaries WHERE text<>'' AND status='ok'`)
 	if done == 0 {
 		t.Fatalf("no summary was written:\n%s\n%s", r.out, r.err)
 	}
@@ -216,7 +216,7 @@ func TestCLISummarizeWaitsForTheEmbedBacklog(t *testing.T) {
 	thenExit(t, whenRun(t, "embed"), 0)
 	r = whenRun(t, "summarize")
 	thenExit(t, r, 0)
-	done := countOf(t, `SELECT count(*) FROM summaries WHERE text<>'' AND model NOT LIKE 'failed:%'`)
+	done := countOf(t, `SELECT count(*) FROM summaries WHERE text<>'' AND status='ok'`)
 	if done < 2 {
 		t.Fatalf("%d summaries after the drain; the run stopped at its own summary chunks:\n%s\n%s", done, r.out, r.err)
 	}

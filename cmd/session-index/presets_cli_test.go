@@ -109,8 +109,8 @@ func TestPresetStandardSkipsToolOutputFullKeepsAll(t *testing.T) {
 		usePreset(t, c.preset)
 		thenExit(t, whenRun(t, "sweep", "--embed"), 0)
 		thenExit(t, whenRun(t, "summarize"), 0)
-		tool := countOf(t, `SELECT count(*) FROM summaries WHERE record_id IS NOT NULL AND text<>'' AND model NOT LIKE 'failed:%'`)
-		other := countOf(t, `SELECT count(*) FROM summaries WHERE (change_id IS NOT NULL OR asset_id IS NOT NULL) AND text<>'' AND model NOT LIKE 'failed:%'`)
+		tool := countOf(t, `SELECT count(*) FROM summaries WHERE record_id IS NOT NULL AND text<>'' AND status='ok'`)
+		other := countOf(t, `SELECT count(*) FROM summaries WHERE (change_id IS NOT NULL OR asset_id IS NOT NULL) AND text<>'' AND status='ok'`)
 		if (tool > 0) != c.tool || other == 0 {
 			t.Errorf("%s: %d tool-output and %d other summaries", c.preset, tool, other)
 		}

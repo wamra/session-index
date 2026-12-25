@@ -160,7 +160,7 @@ func TestFailedMarkerNotRetriedAndMax(t *testing.T) {
 	if err != nil || stats.Failed != 1 || calls != 3 { // only the third item is still pending
 		t.Fatalf("%+v %v calls=%d", stats, err, calls)
 	}
-	if n := count(t, st, `SELECT count(*) FROM summaries WHERE text='' AND model LIKE 'failed:%'`); n != 3 {
+	if n := count(t, st, `SELECT count(*) FROM summaries WHERE text='' AND status='failed'`); n != 3 {
 		t.Fatalf("failed markers %d", n)
 	}
 	if n := count(t, st, `SELECT count(*) FROM chunks WHERE kind IN ('summary','filechange')`); n != 0 {
@@ -262,8 +262,8 @@ func TestCircuitBreakerStopsAfterFiveIdenticalItemFailures(t *testing.T) {
 	if !strings.Contains(err.Error(), "stopping: 5 consecutive identical item failures (http 400)") || !strings.Contains(err.Error(), "likely a request/config problem") {
 		t.Fatalf("message %q", err)
 	}
-	if stats.Failed != BreakerThreshold || count(t, st, `SELECT count(*) FROM summaries WHERE model='failed:http 400'`) != BreakerThreshold {
-		t.Fatalf("stats %+v parked %d", stats, count(t, st, `SELECT count(*) FROM summaries WHERE model LIKE 'failed:%'`))
+	if stats.Failed != BreakerThreshold || count(t, st, `SELECT count(*) FROM summaries WHERE status='failed' AND fail_reason='http 400'`) != BreakerThreshold {
+		t.Fatalf("stats %+v parked %d", stats, count(t, st, `SELECT count(*) FROM summaries WHERE status='failed'`))
 	}
 	if got := atomic.LoadInt32(&calls); got > BreakerThreshold+1 { // at most one request is already in flight when it trips
 		t.Fatalf("%d requests for a run that should stop after %d (+1 in flight)", got, BreakerThreshold)

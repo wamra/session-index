@@ -168,8 +168,10 @@ CREATE TABLE IF NOT EXISTS summaries (
   asset_id INTEGER NULL REFERENCES assets(id),
   change_id INTEGER NULL REFERENCES file_changes(id),
   text TEXT,
-  model TEXT,
+  model TEXT,                          -- <provider>:<model> that wrote or failed the row; NULL when skipped
   created_at TEXT,
+  status TEXT NOT NULL DEFAULT 'ok',   -- ok | skipped | failed
+  fail_reason TEXT,                    -- why it was skipped or failed
   UNIQUE(record_id, idx),
   UNIQUE(asset_id)
 );

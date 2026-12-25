@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,19 @@ var textExts = map[string]bool{".txt": true, ".md": true, ".json": true, ".js": 
 
 // IsTextAsset reports whether a path is indexed as text.
 func IsTextAsset(path string) bool { return textExts[strings.ToLower(filepath.Ext(path))] }
+
+// TextAssetSQL is IsTextAsset as an SQL condition on the path expression col.
+func TextAssetSQL(col string) string {
+	exts := make([]string, 0, len(textExts))
+	for e := range textExts {
+		exts = append(exts, e)
+	}
+	sort.Strings(exts)
+	for i, e := range exts {
+		exts[i] = "lower(" + col + ") LIKE '%" + e + "'"
+	}
+	return "(" + strings.Join(exts, " OR ") + ")"
+}
 
 func skipName(path string) bool {
 	b := filepath.Base(path)
@@ -472,20 +486,20 @@ type execQuerier interface {
 	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
 }
 
-// markBinary parks a non-text tool-result asset with a failed:binary summary
-// row so pending counts are honest.
+// markBinary records that a non-text tool-result asset is never summarized: a
+// summary row with status skipped and no model.
 func markBinary(ctx context.Context, tx execer, assetID int64) error {
-	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO summaries(asset_id, text, model, created_at) VALUES(?, '', 'failed:binary', ?)`,
+	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO summaries(asset_id, text, created_at, status, fail_reason) VALUES(?, '', ?, 'skipped', 'binary')`,
 		assetID, time.Now().UTC().Format(time.RFC3339))
 	return err
 }
 
-// MarkBinaryAssets adds the failed:binary summary row to tool-result assets
-// whose extension is not text (pdf, images) and returns how many were added.
+// MarkBinaryAssets adds the skipped summary row to tool-result assets whose
+// extension is not text (pdf, images) and returns how many were added.
 func MarkBinaryAssets(ctx context.Context, db *sql.DB) (int, error) {
-	r, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO summaries(asset_id, text, model, created_at)
-		SELECT a.id, '', 'failed:binary', ? FROM assets a WHERE a.kind='tool-result' AND a.raw IS NOT NULL
-			AND lower(a.path) NOT LIKE '%.txt' AND lower(a.path) NOT LIKE '%.md' AND lower(a.path) NOT LIKE '%.json' AND lower(a.path) NOT LIKE '%.js'`,
+	r, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO summaries(asset_id, text, created_at, status, fail_reason)
+		SELECT a.id, '', ?, 'skipped', 'binary' FROM assets a WHERE a.kind='tool-result' AND a.raw IS NOT NULL
+			AND NOT `+TextAssetSQL("a.path"),
 		time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
 		return 0, err

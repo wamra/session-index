@@ -35,6 +35,7 @@ type statusStage struct {
 	Done    int64  `json:"done"`
 	Pending int64  `json:"pending"`
 	Failed  int64  `json:"failed"`
+	Skipped int64  `json:"skipped,omitempty"` // left out on purpose; not part of Total
 }
 
 type statusCheck struct {
@@ -132,6 +133,9 @@ func printStatus(out io.Writer, doc statusDoc) {
 			if s.Failed > 0 {
 				fmt.Fprintf(out, ", %d failed", s.Failed)
 			}
+			if s.Skipped > 0 {
+				fmt.Fprintf(out, ", %d skipped", s.Skipped)
+			}
 			fmt.Fprintln(out)
 		}
 		for _, a := range ix.Attention {
@@ -172,9 +176,13 @@ func archiveStatus(ctx context.Context, st *store.Store, detail bool) (statusInd
 		{ID: "records", Label: "Lines archived", Unit: "lines", Total: ix.Counts["records"], Done: ix.Counts["records"]},
 		{ID: "chunks", Label: "Chunks", Unit: "chunks", Total: chunks, Done: chunks},
 		{ID: "embedded", Label: "Embedded", Unit: "chunks", Total: chunks, Done: embedded, Pending: chunks - embedded - embFailed, Failed: embFailed},
-		{ID: "summarized", Label: "Summarized", Unit: "items", Total: int64(c.Done+c.Failed) + sumPending, Done: int64(c.Done), Pending: sumPending, Failed: int64(c.Failed)},
+		{ID: "summarized", Label: "Summarized", Unit: "items", Total: int64(c.Done+c.Failed) + sumPending, Done: int64(c.Done), Pending: sumPending, Failed: int64(c.Failed), Skipped: int64(c.Skipped)},
 	}
 	ix.Counts["summaries_done"], ix.Counts["summaries_failed"], ix.Counts["summaries_pending"] = int64(c.Done), int64(c.Failed), sumPending
+	ix.Counts["summaries_skipped"] = int64(c.Skipped)
+	if c.Skipped > 0 {
+		ix.Checks = append(ix.Checks, statusCheck{"summaries skipped", "info", fmt.Sprintf("%d binary tool-result files (not text, never summarized)", c.Skipped)})
+	}
 	if v, _ := scalar(ctx, db, `SELECT COALESCE(max(last_seen),'') FROM files WHERE kind IN ('main','subagent','workflow')`); v != "" {
 		ix.LastRun = &statusLastRun{Finished: v, Outcome: "ok", Summary: "last transcript file ingested"}
 	}
@@ -316,7 +324,7 @@ func archiveDetail(ctx context.Context, db *sql.DB) map[string]any {
 	}
 	rows("records_by_day", `SELECT substr(ts,1,10), count(*) FROM records WHERE ts IS NOT NULL AND ts<>'' GROUP BY 1 ORDER BY 1`, 2)
 	rows("embedded_by_day", `SELECT substr(embedded_at,1,10), count(*) FROM chunks WHERE embedded_at IS NOT NULL AND embedded_at<>'failed' GROUP BY 1 ORDER BY 1`, 2)
-	rows("summaries_by_day", `SELECT substr(created_at,1,10), count(*) FROM summaries WHERE created_at IS NOT NULL GROUP BY 1 ORDER BY 1`, 2)
+	rows("summaries_by_day", `SELECT substr(created_at,1,10), count(*) FROM summaries WHERE created_at IS NOT NULL AND `+summarize.StateOf(db).Done+` GROUP BY 1 ORDER BY 1`, 2)
 	rows("records_by_hour", `SELECT CAST(strftime('%w',ts) AS INTEGER), CAST(strftime('%H',ts) AS INTEGER), count(*) FROM records WHERE ts IS NOT NULL AND ts<>'' GROUP BY 1,2`, 3)
 	rows("sessions_by_kind", `SELECT COALESCE(kind,''), count(*) FROM sessions GROUP BY 1 ORDER BY 2 DESC`, 2)
 	rows("sessions_by_profile", `SELECT COALESCE(profile,''), count(*) FROM sessions GROUP BY 1 ORDER BY 2 DESC`, 2)

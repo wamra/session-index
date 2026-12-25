@@ -30,7 +30,7 @@ type assetCase struct {
 	// chunk and docSession are the "kind|session_id|title" of the chunked
 	// documents: memory files and plans get a session row and chunks.
 	chunkKind, docSession, docProject, docTitle string
-	binary                                      bool // a tool result that is not text is parked as failed:binary
+	binary                                      bool // a tool result that is not text is recorded as skipped (binary
 	// archive hands the file to the entry point that sweeps its folder.
 	archive func(ctx context.Context, st *store.Store) (AssetResult, error)
 }
@@ -112,12 +112,12 @@ func thenAssetHolds(t *testing.T, st *store.Store, a assetCase, content string, 
 		sessions = []string{a.docSession + "|" + a.chunkKind + "|" + a.docProject + "|" + a.docTitle}
 	}
 	if a.binary {
-		parked = []string{"failed:binary|"}
+		parked = []string{"skipped|binary||"}
 	}
 	thenRows(t, st, chunks, `SELECT kind, session_id, text FROM chunks`)
 	thenCount(t, st, len(chunks), `SELECT count(*) FROM chunk_fts`)
 	thenRows(t, st, sessions, `SELECT session_id, kind, project, title FROM sessions`)
-	thenRows(t, st, parked, `SELECT model, text FROM summaries`)
+	thenRows(t, st, parked, `SELECT status, fail_reason, COALESCE(model,''), text FROM summaries`)
 }
 
 const (

@@ -78,6 +78,37 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	// The outcome of a summary gets its own columns. Before this a skipped or
+	// failed item was a row whose model was "failed:<reason>". Breaking: a
+	// binary without this migration would write that marker into model, where
+	// it now reads as a finished summary.
+	{id: 4, name: "summary state", breaking: true, run: func(ctx context.Context, c *sql.Conn) error {
+		if err := addColumnConn(ctx, c, "summaries", "status", "TEXT NOT NULL DEFAULT 'ok'"); err != nil {
+			return err
+		}
+		if err := addColumnConn(ctx, c, "summaries", "fail_reason", "TEXT"); err != nil {
+			return err
+		}
+		_, err := c.ExecContext(ctx, `UPDATE summaries SET
+			status = CASE WHEN model = 'failed:binary' THEN 'skipped' ELSE 'failed' END,
+			fail_reason = substr(model, 8), model = NULL
+			WHERE model LIKE 'failed:%'`)
+		return err
+	}},
+}
+
+// SummaryStateCols are the columns of the "summary state" migration. A reader
+// of an archive nobody has opened for writing since must not assume them.
+var SummaryStateCols = []string{"status", "fail_reason"}
+
+// HasSummaryState reports whether the archive has the summary state columns.
+func HasSummaryState(db *sql.DB) bool {
+	for _, col := range SummaryStateCols {
+		if ok, err := HasColumn(db, "summaries", col); err != nil || !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // MessageFlagCols are the columns of the "message flags" migration. A reader

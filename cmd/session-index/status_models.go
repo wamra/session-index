@@ -9,6 +9,7 @@ import (
 	"github.com/wamra/session-index/internal/metrics"
 	"github.com/wamra/session-index/internal/provider"
 	"github.com/wamra/session-index/internal/store"
+	"github.com/wamra/session-index/internal/summarize"
 )
 
 // The models block of index-status/1: one entry per model and stage, saying
@@ -90,7 +91,8 @@ func statusModels(ctx context.Context, st *store.Store, ix *statusIndex) {
 	s := stage("summarized")
 	done := map[string]int64{}
 	var order []string
-	if rows, err := db.QueryContext(ctx, `SELECT COALESCE(model,''), count(*) FROM summaries WHERE model NOT LIKE 'failed:%' GROUP BY 1 ORDER BY 2 DESC`); err == nil {
+	state := summarize.StateOf(db)
+	if rows, err := db.QueryContext(ctx, `SELECT COALESCE(model,''), count(*) FROM summaries WHERE `+state.Done+` GROUP BY 1 ORDER BY 2 DESC`); err == nil {
 		for rows.Next() {
 			var model string
 			var n int64
@@ -105,7 +107,7 @@ func statusModels(ctx context.Context, st *store.Store, ix *statusIndex) {
 		order = append([]string{current}, order...)
 	}
 	var reasons [][]any
-	if rows, err := db.QueryContext(ctx, `SELECT substr(model,8), count(*) FROM summaries WHERE model LIKE 'failed:%' GROUP BY 1 ORDER BY 2 DESC LIMIT 8`); err == nil {
+	if rows, err := db.QueryContext(ctx, `SELECT `+state.Reason+`, count(*) FROM summaries WHERE `+state.Failed+` GROUP BY 1 ORDER BY 2 DESC LIMIT 8`); err == nil {
 		for rows.Next() {
 			var reason string
 			var n int64
@@ -124,7 +126,7 @@ func statusModels(ctx context.Context, st *store.Store, ix *statusIndex) {
 			m.Items.Total += s.Pending + s.Failed
 			m.FailureReasons = reasons
 		}
-		m.ByDay = dayRows(ctx, db, `SELECT substr(created_at,1,10), count(*) FROM summaries WHERE created_at IS NOT NULL AND model = ? GROUP BY 1 ORDER BY 1`, model)
+		m.ByDay = dayRows(ctx, db, `SELECT substr(created_at,1,10), count(*) FROM summaries WHERE created_at IS NOT NULL AND model = ? AND `+state.Done+` GROUP BY 1 ORDER BY 1`, model)
 		ix.Models = append(ix.Models, m)
 	}
 	// Failures with no current model row to carry them (the configured model wrote nothing yet and nothing waits).

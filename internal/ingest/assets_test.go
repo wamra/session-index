@@ -403,8 +403,8 @@ func TestAssetFailurePersistedWithBackoffAndBinaryMarker(t *testing.T) {
 	if sum.AssetsFailed != 1 || errb.Len() != 0 {
 		t.Fatalf("%+v %q", sum, errb.String())
 	}
-	// non-text tool-result: failed:binary summary row, not pending
-	if n := count(t, st, `SELECT count(*) FROM summaries s JOIN assets a ON a.id=s.asset_id WHERE s.model='failed:binary' AND a.path LIKE '%doc.pdf'`); n != 1 {
+	// non-text tool-result: a skipped summary row, not pending
+	if n := count(t, st, `SELECT count(*) FROM summaries s JOIN assets a ON a.id=s.asset_id WHERE s.status='skipped' AND s.fail_reason='binary' AND s.model IS NULL AND a.path LIKE '%doc.pdf'`); n != 1 {
 		t.Fatalf("binary marker %d", n)
 	}
 	// once readable and out of backoff the asset is archived and the failure cleared
@@ -659,5 +659,19 @@ func TestPlanBackfillPerPlanSession(t *testing.T) {
 	before := count(t, st, `SELECT max(id) FROM chunks`)
 	if _, err := Sweep(ctx, st, proj, "p1"); err != nil || count(t, st, `SELECT max(id) FROM chunks`) != before {
 		t.Fatalf("backfill ran again: %v", err)
+	}
+}
+
+// The SQL form of "text asset" must agree with IsTextAsset for every extension.
+func TestTextAssetSQLAgreesWithIsTextAsset(t *testing.T) {
+	st, _ := setup(t)
+	for _, p := range []string{"a.txt", "A.TXT", "b.md", "c.json", "d.js", "e.pdf", "f.png", "g.jpg", "h.webp", "noext", "x.txt.bak", "y.jsonl"} {
+		var got bool
+		if err := st.DB().QueryRow(`SELECT `+TextAssetSQL("?1"), p).Scan(&got); err != nil {
+			t.Fatal(p, err)
+		}
+		if got != IsTextAsset(p) {
+			t.Fatalf("%s: SQL says text=%v, IsTextAsset says %v", p, got, IsTextAsset(p))
+		}
 	}
 }

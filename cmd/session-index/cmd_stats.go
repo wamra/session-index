@@ -139,8 +139,8 @@ func cmdStats(args []string, out, errw io.Writer) int {
 		fmt.Fprintf(out, "%-10s %s\n", t, v)
 	}
 	if c, err := summarize.Count(ctx, db); err == nil {
-		fmt.Fprintf(out, "summaries: %d done, %d failed, pending %d tool outputs + %d file changes + %d tool-result files\n",
-			c.Done, c.Failed, c.PendingTool, c.PendingChange, c.PendingAsset)
+		fmt.Fprintf(out, "summaries: %d done, %d failed, %d skipped, pending %d tool outputs + %d file changes + %d tool-result files\n",
+			c.Done, c.Failed, c.Skipped, c.PendingTool, c.PendingChange, c.PendingAsset)
 	}
 	oldest, err1 := scalar(ctx, db, `SELECT MIN(ts) FROM records WHERE ts IS NOT NULL AND ts<>''`)
 	newest, err2 := scalar(ctx, db, `SELECT MAX(ts) FROM records WHERE ts IS NOT NULL AND ts<>''`)
@@ -524,8 +524,8 @@ func doctorIntegrity(ctx context.Context, db *sql.DB, full bool, out, errw io.Wr
 	fmt.Fprintf(out, "assets: %d (%s)  file_changes: %d  tool_outputs: %d\n", one(`SELECT count(*) FROM assets WHERE raw IS NOT NULL`), humanBytes(bytes),
 		one(`SELECT count(*) FROM file_changes`), one(`SELECT count(*) FROM tool_outputs`))
 	if c, err := summarize.Count(ctx, db); err == nil {
-		fmt.Fprintf(out, "summaries: %d done, %d failed, pending: %d tool outputs, %d file changes, %d tool-result files\n",
-			c.Done, c.Failed, c.PendingTool, c.PendingChange, c.PendingAsset)
+		fmt.Fprintf(out, "summaries: %d done, %d failed, %d skipped, pending: %d tool outputs, %d file changes, %d tool-result files\n",
+			c.Done, c.Failed, c.Skipped, c.PendingTool, c.PendingChange, c.PendingAsset)
 	}
 	if n := one(`SELECT count(*) FROM pragma_foreign_key_check`); n == 0 {
 		fmt.Fprintln(out, "foreign_key_check: 0 violations")

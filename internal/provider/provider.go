@@ -103,8 +103,8 @@ type classError struct {
 func (e *classError) Error() string        { return e.msg }
 func (e *classError) Is(target error) bool { return target == e.class }
 
-// ItemError is an ErrItem failure with a reason (stored as "failed:<reason>"
-// for summaries).
+// ItemError is an ErrItem failure with a reason (the fail_reason of a failed
+// summary).
 type ItemError struct{ Reason string }
 
 func (e *ItemError) Error() string        { return "item: " + e.Reason }

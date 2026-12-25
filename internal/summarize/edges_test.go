@@ -203,7 +203,7 @@ func TestItemsWithoutInputAreParkedAsMissing(t *testing.T) {
 	if sum.calls.Load() != 0 {
 		t.Fatalf("%d requests for items without text", sum.calls.Load())
 	}
-	if n := count(t, st, `SELECT count(*) FROM summaries WHERE model='failed:missing'`); n != BreakerThreshold+2 {
+	if n := count(t, st, `SELECT count(*) FROM summaries WHERE status='failed' AND fail_reason='missing'`); n != BreakerThreshold+2 {
 		t.Fatalf("%d rows parked as missing", n)
 	}
 	thenSent(t, st, 0)

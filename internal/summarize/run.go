@@ -43,16 +43,16 @@ const TimeoutLimit = 5
 // ErrTimeouts is returned by Run after TimeoutLimit consecutive timeouts.
 var ErrTimeouts = errors.New("provider timing out; stopping, items stay pending")
 
-// RetryFailed deletes the parked failure rows (summaries.model 'failed:*', or
-// only 'failed:<reason>' when reason is non-empty) so their items re-enter
-// the queue. It returns how many rows were removed.
+// RetryFailed deletes the parked failure rows (summaries.status 'failed', or
+// only those with fail_reason reason when it is non-empty) so their items
+// re-enter the queue. Skipped rows stay. It returns how many rows were removed.
 func RetryFailed(ctx context.Context, db *sql.DB, reason string) (int64, error) {
 	var res sql.Result
 	var err error
 	if reason == "" {
-		res, err = db.ExecContext(ctx, `DELETE FROM summaries WHERE model LIKE 'failed:%'`)
+		res, err = db.ExecContext(ctx, `DELETE FROM summaries WHERE status = ?`, StatusFailed)
 	} else {
-		res, err = db.ExecContext(ctx, `DELETE FROM summaries WHERE model = ?`, "failed:"+reason)
+		res, err = db.ExecContext(ctx, `DELETE FROM summaries WHERE status = ? AND fail_reason = ?`, StatusFailed, reason)
 	}
 	if err != nil {
 		return 0, err
@@ -153,22 +153,47 @@ func TryLock(st *store.Store) (*Lock, error) {
 // Release drops the lock.
 func (l *Lock) Release() { l.l.Release() }
 
-// Counts reports done, failed and pending summaries. Pending tool outputs and
-// changes are exact; assets counts only text tool-result files.
+// The outcome of a summary row (summaries.status).
+const (
+	StatusOK      = "ok"      // text holds the summary
+	StatusSkipped = "skipped" // never summarized on purpose (fail_reason says why)
+	StatusFailed  = "failed"  // the item was refused or gave nothing; parked until RetryFailed
+)
+
+// State holds the SQL conditions on a summaries row for each outcome, and the
+// expression of its reason.
+type State struct{ Done, Failed, Skipped, Reason string }
+
+// StateOf returns the conditions for db. An archive nobody has opened for
+// writing since the "summary state" migration still marks its rows with
+// model 'failed:<reason>'; read-only commands must work on it too.
+func StateOf(db *sql.DB) State {
+	if store.HasSummaryState(db) {
+		return State{Done: `status = 'ok'`, Failed: `status = 'failed'`, Skipped: `status = 'skipped'`, Reason: `COALESCE(fail_reason,'')`}
+	}
+	return State{Done: `model NOT LIKE 'failed:%'`, Failed: `model LIKE 'failed:%' AND model <> 'failed:binary'`,
+		Skipped: `model = 'failed:binary'`, Reason: `substr(model, 8)`}
+}
+
+// Counts reports done, failed, skipped and pending summaries. Pending tool
+// outputs and changes are exact; assets counts only text tool-result files.
+// Skipped rows are neither pending nor failed.
 type Counts struct {
-	Done, Failed                             int
+	Done, Failed, Skipped                    int
 	PendingTool, PendingChange, PendingAsset int
 }
 
 // Count returns the summary counts.
 func Count(ctx context.Context, db *sql.DB) (Counts, error) {
 	var c Counts
+	s := StateOf(db)
 	for _, q := range []struct {
 		dst *int
 		sql string
 	}{
-		{&c.Done, `SELECT count(*) FROM summaries WHERE model NOT LIKE 'failed:%'`},
-		{&c.Failed, `SELECT count(*) FROM summaries WHERE model LIKE 'failed:%'`},
+		{&c.Done, `SELECT count(*) FROM summaries WHERE ` + s.Done},
+		{&c.Failed, `SELECT count(*) FROM summaries WHERE ` + s.Failed},
+		{&c.Skipped, `SELECT count(*) FROM summaries WHERE ` + s.Skipped},
 		{&c.PendingTool, `SELECT count(*) FROM tool_outputs t JOIN records r ON r.id=t.record_id
 			WHERE r.superseded=0 AND t.inline_bytes>=` + fmt.Sprint(MinToolBytes) + ` AND NOT EXISTS (SELECT 1 FROM summaries s WHERE s.record_id=t.record_id AND s.idx=t.idx)`},
 		{&c.PendingChange, `SELECT count(*) FROM file_changes fc WHERE NOT EXISTS (SELECT 1 FROM summaries s WHERE s.change_id=fc.id)`},
@@ -181,9 +206,9 @@ func Count(ctx context.Context, db *sql.DB) (Counts, error) {
 	return c, nil
 }
 
-const assetTextCond = `a.kind='tool-result' AND a.raw IS NOT NULL AND (lower(a.path) LIKE '%.txt' OR lower(a.path) LIKE '%.md' OR lower(a.path) LIKE '%.json' OR lower(a.path) LIKE '%.js')
+var assetTextCond = `a.kind='tool-result' AND a.raw IS NOT NULL AND ` + ingest.TextAssetSQL("a.path") + `
 	AND NOT EXISTS (SELECT 1 FROM summaries s WHERE s.asset_id=a.id)`
-const assetPendingCount = `SELECT count(*) FROM assets a WHERE ` + assetTextCond
+var assetPendingCount = `SELECT count(*) FROM assets a WHERE ` + assetTextCond
 
 // Pending returns up to limit unsummarized targets of one kind, newest first.
 func Pending(ctx context.Context, db *sql.DB, kind string, limit int) ([]Target, error) {
@@ -562,7 +587,7 @@ func process(ctx context.Context, st *store.Store, c provider.Summarizer, batch 
 		var ie *ErrItem
 		switch {
 		case r.err == nil:
-			if e := store1(ctx, st, r.t, r.text, c.Fingerprint()); e != nil {
+			if e := store1(ctx, st, r.t, r.text, c.Fingerprint(), ""); e != nil {
 				if down == nil {
 					down = e
 					cancel()
@@ -580,7 +605,7 @@ func process(ctx context.Context, st *store.Store, c provider.Summarizer, batch 
 			}
 		case errors.As(r.err, &ie):
 			br.tmo = 0
-			if e := store1(ctx, st, r.t, "", "failed:"+ie.Reason); e != nil {
+			if e := store1(ctx, st, r.t, "", c.Fingerprint(), ie.Reason); e != nil {
 				if down == nil {
 					down = e
 					cancel()
@@ -605,9 +630,14 @@ func process(ctx context.Context, st *store.Store, c provider.Summarizer, batch 
 	return done, failed, nil
 }
 
-// store1 writes one summary row (text empty = parked failure) and, for a real
-// summary, its chunk, in one transaction.
-func store1(ctx context.Context, st *store.Store, t Target, text, model string) error {
+// store1 writes one summary row and, for a real summary, its chunk, in one
+// transaction. A non-empty reason parks the item as failed: the row has no
+// text and model names the summarizer that failed it.
+func store1(ctx context.Context, st *store.Store, t Target, text, model, reason string) error {
+	status, why := StatusOK, sql.NullString{}
+	if reason != "" {
+		status, why = StatusFailed, sql.NullString{String: reason, Valid: true}
+	}
 	tx, err := st.DB().BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return err
@@ -617,11 +647,11 @@ func store1(ctx context.Context, st *store.Store, t Target, text, model string) 
 	var res sql.Result
 	switch t.Kind {
 	case KindTool:
-		res, err = tx.Exec(`INSERT OR IGNORE INTO summaries(record_id, idx, text, model, created_at) VALUES(?,?,?,?,?)`, t.RecordID, t.Idx, text, model, now)
+		res, err = tx.Exec(`INSERT OR IGNORE INTO summaries(record_id, idx, text, model, created_at, status, fail_reason) VALUES(?,?,?,?,?,?,?)`, t.RecordID, t.Idx, text, model, now, status, why)
 	case KindAsset:
-		res, err = tx.Exec(`INSERT OR IGNORE INTO summaries(asset_id, text, model, created_at) VALUES(?,?,?,?)`, t.AssetID, text, model, now)
+		res, err = tx.Exec(`INSERT OR IGNORE INTO summaries(asset_id, text, model, created_at, status, fail_reason) VALUES(?,?,?,?,?,?)`, t.AssetID, text, model, now, status, why)
 	case KindChange:
-		res, err = tx.Exec(`INSERT OR IGNORE INTO summaries(change_id, text, model, created_at) VALUES(?,?,?,?)`, t.ChangeID, text, model, now)
+		res, err = tx.Exec(`INSERT OR IGNORE INTO summaries(change_id, text, model, created_at, status, fail_reason) VALUES(?,?,?,?,?,?)`, t.ChangeID, text, model, now, status, why)
 	}
 	if err != nil {
 		return err

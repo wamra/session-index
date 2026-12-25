@@ -15,7 +15,9 @@ type runExpect struct {
 	calls        int    // requests the summarizer must have seen
 	done, failed int    // Stats of the run
 	err          error  // nil, provider.ErrDown or ErrTimeouts
-	model        string // model of the summaries row; "" when there must be none
+	status       string // status of the summaries row; "" when there must be none
+	reason       string // fail_reason of the summaries row
+	model        string // model of the summaries row
 	text         string // text of the summaries row
 	pending      bool   // the item still waits for a summary
 }
@@ -23,21 +25,21 @@ type runExpect struct {
 // expectRun is the oracle of the run matrix, written from the documentation
 // of Run, RetryFailed, BreakerThreshold and TimeoutLimit: a usable reply is
 // stored under the summarizer's fingerprint; a failure of the item (an empty
-// reply, a rejected request) is parked as "failed:<reason>" and not asked
+// reply, a rejected request) is parked with status failed and its reason, and not asked
 // again until RetryFailed removes the row; a provider that is down parks
 // nothing and ends the run with its error; a timeout parks nothing either,
 // the item is asked again, and the run ends after TimeoutLimit timeouts in a row.
 func expectRun(c matrixtest.Combo) runExpect {
 	if c.Is("earlier failure", "parked") {
-		return runExpect{model: "failed:old"}
+		return runExpect{status: StatusFailed, reason: "old", model: stepFingerprint}
 	}
 	switch c.Get("reply") {
 	case replySummary:
-		return runExpect{calls: 1, done: 1, model: stepFingerprint, text: stepSummaryText}
+		return runExpect{calls: 1, done: 1, status: StatusOK, model: stepFingerprint, text: stepSummaryText}
 	case replyEmpty:
-		return runExpect{calls: 1, failed: 1, model: "failed:empty"}
+		return runExpect{calls: 1, failed: 1, status: StatusFailed, reason: "empty", model: stepFingerprint}
 	case replyRefused:
-		return runExpect{calls: 1, failed: 1, model: "failed:http 400"}
+		return runExpect{calls: 1, failed: 1, status: StatusFailed, reason: "http 400", model: stepFingerprint}
 	case replyDown:
 		return runExpect{calls: 1, err: provider.ErrDown, pending: true}
 	}
@@ -101,8 +103,8 @@ func TestRunMatrix(t *testing.T) {
 		}
 		thenSent(t, st, want.calls)
 		row := thenSummaryRow(t, st, kind)
-		if row.found != (want.model != "") || row.model != want.model || row.text != want.text {
-			t.Fatalf("summaries row %+v, want model %q text %q", row, want.model, want.text)
+		if row.found != (want.status != "") || row.status != want.status || row.reason != want.reason || row.model != want.model || row.text != want.text {
+			t.Fatalf("summaries row %+v, want status %q reason %q model %q text %q", row, want.status, want.reason, want.model, want.text)
 		}
 		if want.pending {
 			thenPending(t, st, kind, 1)
