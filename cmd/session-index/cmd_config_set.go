@@ -20,18 +20,19 @@ import (
 // It is the set a settings form can carry: one scalar each, nothing that
 // needs a rebuild to stay consistent except where the key's note says so.
 var settable = map[string]func(string) (any, error){
-	"paths.db":             setString,
-	"paths.profile":        setString,
-	"paths.publish":        setString,
-	"paths.peers":          setList,
-	"publish.enabled":      setBool,
-	"publish.idle_minutes": setInt,
-	"publish.max_hours":    setInt,
-	"publish.keep_daily":   setInt,
-	"publish.keep_weekly":  setInt,
-	"embed.model":          setString,
-	"summarize.model":      setString,
-	"summarize.enabled":    setBool,
+	"paths.db":                      setString,
+	"paths.profile":                 setString,
+	"paths.publish":                 setString,
+	"paths.peers":                   setList,
+	"publish.enabled":               setBool,
+	"publish.idle_minutes":          setInt,
+	"publish.max_hours":             setInt,
+	"publish.keep_daily":            setInt,
+	"publish.keep_weekly":           setInt,
+	"embed.model":                   setString,
+	"summarize.model":               setString,
+	"summarize.enabled":             setBool,
+	"summarize.auto_budget_minutes": setInt,
 }
 
 func setString(v string) (any, error) { return strings.TrimSpace(v), nil }

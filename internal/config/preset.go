@@ -31,7 +31,6 @@ const (
 const (
 	defaultManualBudget = 10 * time.Minute
 	fullManualBudget    = 30 * time.Minute
-	defaultHookBudget   = 10 * time.Minute
 )
 
 // Machine is what the auto rule looks at.
@@ -82,19 +81,18 @@ type PresetInfo struct {
 	SummarizeEnabled *bool    // nil: leave the built-in default
 	SummarizeKinds   []string // nil: leave the built-in default (all)
 	ManualBudget     time.Duration
-	HookBudget       time.Duration
 }
 
 func presetNamed(name string) PresetInfo {
-	p := PresetInfo{Name: name, ManualBudget: defaultManualBudget, HookBudget: defaultHookBudget}
+	p := PresetInfo{Name: name, ManualBudget: defaultManualBudget}
 	on, off := true, false
 	switch name {
 	case PresetLite:
-		p.SummarizeEnabled, p.HookBudget = &off, 0
+		p.SummarizeEnabled = &off
 	case PresetStandard:
 		p.SummarizeEnabled, p.SummarizeKinds = &on, []string{"file_change", "asset"}
 	case PresetFull:
-		p.SummarizeEnabled, p.ManualBudget, p.HookBudget = &on, fullManualBudget, fullManualBudget
+		p.SummarizeEnabled, p.ManualBudget = &on, fullManualBudget
 	}
 	return p
 }
@@ -110,12 +108,14 @@ func (p PresetInfo) ManualSummarizeBudget() time.Duration {
 	return p.ManualBudget
 }
 
-// HookSummarizeBudget is how long the hook-spawned embed summarizes.
-func (p PresetInfo) HookSummarizeBudget() time.Duration {
-	if p.Name == "" {
-		return defaultHookBudget
+// HookSummarizeBudget is how long the hook-spawned embed summarizes: the
+// summarize.auto_budget_minutes setting (default 10), the same under every
+// preset except lite, which keeps summaries off and so returns 0.
+func (c Config) HookSummarizeBudget() time.Duration {
+	if c.Active.Name == PresetLite {
+		return 0
 	}
-	return p.HookBudget
+	return time.Duration(c.Resolved().Summarize.AutoBudgetMinutes) * time.Minute
 }
 
 // Describe is one short line: the preset, how it was chosen.
@@ -223,14 +223,24 @@ func (c Config) presetValues(getenv func(string) string) map[string]string {
 	if len(c.Summarize.Kinds) == 0 && p.SummarizeKinds != nil {
 		m["summarize.kinds"] = fmt.Sprintf("%s (preset %s)", strings.Join(p.SummarizeKinds, ","), p.Name)
 	}
+	hookSource := "default"
+	switch {
+	case p.Name == PresetLite:
+		hookSource = "preset lite"
+	case c.Summarize.AutoBudgetMinutes != 0:
+		hookSource = "config summarize.auto_budget_minutes"
+	}
 	for _, b := range []struct {
-		key string
-		d   time.Duration
-	}{{"summarize budget (manual)", p.ManualBudget}, {"summarize budget (hook)", p.HookBudget}} {
-		if getenv("SESSION_INDEX_SUMMARIZE_BUDGET") != "" {
-			m[b.key] = getenv("SESSION_INDEX_SUMMARIZE_BUDGET") + " (env SESSION_INDEX_SUMMARIZE_BUDGET)"
+		key, source string
+		d           time.Duration
+	}{
+		{"summarize budget (manual)", "preset " + p.Name, p.ManualBudget},
+		{"summarize budget (hook)", hookSource, c.HookSummarizeBudget()},
+	} {
+		if env := getenv("SESSION_INDEX_SUMMARIZE_BUDGET"); env != "" {
+			m[b.key] = env + " (env SESSION_INDEX_SUMMARIZE_BUDGET)"
 		} else {
-			m[b.key] = fmt.Sprintf("%s (preset %s)", b.d, p.Name)
+			m[b.key] = fmt.Sprintf("%s (%s)", b.d, b.source)
 		}
 	}
 	return m

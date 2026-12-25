@@ -244,6 +244,7 @@ func (c Config) Resolved() Config {
 		}
 	}
 	def(&c.Search.DefaultK, 10)
+	def(&c.Summarize.AutoBudgetMinutes, 10)
 	def(&c.Publish.IdleMinutes, 30)
 	def(&c.Publish.MaxHours, 24)
 	def(&c.Search.RRFK, 60)
@@ -274,7 +275,7 @@ func (c Config) Validate() error {
 		v   int
 	}{{"search.default_k", c.Search.DefaultK}, {"search.rrf_k", c.Search.RRFK}, {"search.embed_timeout_ms", c.Search.EmbedTimeoutMS},
 		{"search.max_terms", c.Search.MaxTerms}, {"ingest.backoff_seconds", c.Ingest.BackoffSeconds},
-		{"publish.idle_minutes", c.Publish.IdleMinutes}, {"publish.max_hours", c.Publish.MaxHours},
+		{"summarize.auto_budget_minutes", c.Summarize.AutoBudgetMinutes}, {"publish.idle_minutes", c.Publish.IdleMinutes}, {"publish.max_hours", c.Publish.MaxHours},
 		{"publish.keep_daily", c.Publish.KeepDaily}, {"publish.keep_weekly", c.Publish.KeepWeekly}} {
 		if n.v < 0 {
 			return fmt.Errorf("%s must be positive, got %d", n.key, n.v)
@@ -298,17 +299,18 @@ type embedOut struct {
 }
 
 type summarizeOut struct {
-	Provider       string  `json:"provider"`
-	BaseURL        string  `json:"base_url"`
-	Model          string  `json:"model"`
-	APIKeyEnv      string  `json:"api_key_env"`
-	MaxTokens      int     `json:"max_tokens"`
-	Temperature    float64 `json:"temperature"`
-	Enabled        bool    `json:"enabled"`
-	MaxItemsPerRun int     `json:"max_items_per_run"`
-	Region         string  `json:"region,omitempty"`
-	Profile        string  `json:"profile,omitempty"`
-	MaxItemsPerDay int     `json:"max_items_per_day,omitempty"`
+	Provider          string  `json:"provider"`
+	BaseURL           string  `json:"base_url"`
+	Model             string  `json:"model"`
+	APIKeyEnv         string  `json:"api_key_env"`
+	MaxTokens         int     `json:"max_tokens"`
+	Temperature       float64 `json:"temperature"`
+	Enabled           bool    `json:"enabled"`
+	MaxItemsPerRun    int     `json:"max_items_per_run"`
+	AutoBudgetMinutes int     `json:"auto_budget_minutes"`
+	Region            string  `json:"region,omitempty"`
+	Profile           string  `json:"profile,omitempty"`
+	MaxItemsPerDay    int     `json:"max_items_per_day,omitempty"`
 	// MaxInputChars is always shown (default 8000).
 	MaxInputChars int      `json:"max_input_chars"`
 	Kinds         []string `json:"kinds,omitempty"`
@@ -333,7 +335,7 @@ func (c Config) out(comment string) out {
 		o.Pricing = &p
 	}
 	o.Embed = embedOut{e.Provider, e.BaseURL, e.Model, e.Dims, e.DocPrefix, e.QueryPrefix, e.APIKeyEnv, e.Region, e.Profile, e.MaxItemsPerDay}
-	o.Summarize = summarizeOut{s.Provider, s.BaseURL, s.Model, s.APIKeyEnv, s.MaxTokens, *s.Temperature, *s.Enabled, s.MaxItemsPerRun,
+	o.Summarize = summarizeOut{s.Provider, s.BaseURL, s.Model, s.APIKeyEnv, s.MaxTokens, *s.Temperature, *s.Enabled, s.MaxItemsPerRun, s.AutoBudgetMinutes,
 		s.Region, s.Profile, s.MaxItemsPerDay, s.MaxInputChars, s.Kinds}
 	return o
 }

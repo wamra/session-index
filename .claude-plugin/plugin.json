@@ -122,6 +122,14 @@
       "description": "Model used for the summaries on local Ollama (saved as summarize.model).",
       "default": "gemma4:e4b"
     },
+    "auto_time_limit_minutes": {
+      "type": "number",
+      "title": "Automatic run time limit (minutes)",
+      "description": "How long one automatic background run may spend summarizing before it stops. Unfinished items stay pending for the next run.",
+      "default": 10,
+      "min": 1,
+      "max": 240
+    },
     "preset": {
       "type": "string",
       "title": "Capacity preset",

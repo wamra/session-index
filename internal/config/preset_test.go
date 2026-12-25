@@ -66,14 +66,14 @@ func TestPresetEffects(t *testing.T) {
 	}{
 		{"lite", false, "", 10 * time.Minute, 0},
 		{"standard", true, "file_change,asset", 10 * time.Minute, 10 * time.Minute},
-		{"full", true, "", 30 * time.Minute, 30 * time.Minute},
+		{"full", true, "", 30 * time.Minute, 10 * time.Minute},
 		{"custom", true, "", 10 * time.Minute, 10 * time.Minute},
 	} {
 		cfg := loadWith(t, `{}`, map[string]string{"SESSION_INDEX_PRESET": c.preset})
 		r := cfg.Resolved()
 		if *r.Summarize.Enabled != c.enabled || strings.Join(r.Summarize.Kinds, ",") != c.kinds ||
-			cfg.Active.ManualSummarizeBudget() != c.manual || cfg.Active.HookSummarizeBudget() != c.hook {
-			t.Errorf("%s: enabled=%v kinds=%v manual=%s hook=%s", c.preset, *r.Summarize.Enabled, r.Summarize.Kinds, cfg.Active.ManualSummarizeBudget(), cfg.Active.HookSummarizeBudget())
+			cfg.Active.ManualSummarizeBudget() != c.manual || cfg.HookSummarizeBudget() != c.hook {
+			t.Errorf("%s: enabled=%v kinds=%v manual=%s hook=%s", c.preset, *r.Summarize.Enabled, r.Summarize.Kinds, cfg.Active.ManualSummarizeBudget(), cfg.HookSummarizeBudget())
 		}
 	}
 }

@@ -448,7 +448,7 @@ test('settings left at their defaults are never written to the config file', asy
 
 test(
   'a changed setting is saved to the config file once, and again only when it changes',
-  { options: { machine_name: ' workstation ', publish_enabled: true, publish_idle_minutes: 45, peers: '/a/archive.db;/b/archive.db', summarize_enabled: true } },
+  { options: { machine_name: ' workstation ', publish_enabled: true, publish_idle_minutes: 45, peers: '/a/archive.db;/b/archive.db', summarize_enabled: true, auto_time_limit_minutes: 3 } },
   async ($, on) => {
     const seen = world(on, 'config: saved')
     mock.store(on)
@@ -463,9 +463,10 @@ test(
       'publish.enabled=true',
       'publish.idle_minutes=45',
       'paths.peers=/a/archive.db;/b/archive.db',
+      'summarize.auto_budget_minutes=3',
     ])
     expect(seen.toasts.length).toBe(1)
-    expect(seen.toasts[0]).toContain('saved 4 plugin settings')
+    expect(seen.toasts[0]).toContain('saved 5 plugin settings')
     await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
     expect(seen.argv.filter((a) => a.includes('config')).length).toBe(1)
     expect(seen.toasts.length).toBe(1)

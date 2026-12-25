@@ -131,7 +131,7 @@ func TestPresetBudgets(t *testing.T) {
 	for _, c := range []struct {
 		preset       string
 		manual, hook time.Duration
-	}{{"lite", 10 * time.Minute, 0}, {"standard", 10 * time.Minute, 10 * time.Minute}, {"full", 30 * time.Minute, 30 * time.Minute}, {"custom", 10 * time.Minute, 10 * time.Minute}} {
+	}{{"lite", 10 * time.Minute, 0}, {"standard", 10 * time.Minute, 10 * time.Minute}, {"full", 30 * time.Minute, 10 * time.Minute}, {"custom", 10 * time.Minute, 10 * time.Minute}} {
 		useConfig(t, "")
 		usePreset(t, c.preset)
 		if got := manualSummarizeBudget(); got != c.manual {
@@ -203,4 +203,24 @@ func TestPresetSavedOptionMalformedOrMissingFallsThroughToAuto(t *testing.T) {
 	thenStdoutHas(t, whenRun(t, "config"), `"_preset": "auto -> lite (8 GiB RAM, 8 CPUs)"`)
 	settingsWith(t, `{"pluginConfigs":{"other@m":{"options":{"preset":"full"}}}}`)
 	thenStdoutHas(t, whenRun(t, "config"), `auto -> lite`)
+}
+
+func TestHookBudgetFromConfigKey(t *testing.T) {
+	for _, c := range []struct {
+		preset string
+		want   string
+	}{{"lite", ""}, {"standard", "SESSION_INDEX_SUMMARIZE_BUDGET=3m0s"}, {"full", "SESSION_INDEX_SUMMARIZE_BUDGET=3m0s"}, {"custom", "SESSION_INDEX_SUMMARIZE_BUDGET=3m0s"}} {
+		useConfig(t, `{"summarize":{"auto_budget_minutes":3}}`)
+		usePreset(t, c.preset)
+		if got := strings.Join(hookBudgetEnv(), ","); got != c.want {
+			t.Errorf("%s hook env %q, want %q", c.preset, got, c.want)
+		}
+	}
+	// The environment variable still wins.
+	useConfig(t, `{"summarize":{"auto_budget_minutes":3}}`)
+	usePreset(t, "full")
+	t.Setenv("SESSION_INDEX_SUMMARIZE_BUDGET", "2m")
+	if env := hookBudgetEnv(); len(env) != 0 {
+		t.Errorf("hook env overrides the user's budget: %v", env)
+	}
 }

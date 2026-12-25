@@ -253,15 +253,16 @@ var spawnEmbed = func(st *store.Store) error {
 }
 
 // hookBudgetEnv is the environment the hook-spawned embed gets so that it
-// summarizes for the preset's hook budget after draining. Nothing is added when
-// SESSION_INDEX_SUMMARIZE_BUDGET is already set (it wins) or the budget is 0.
+// summarizes for summarize.auto_budget_minutes (default 10) after draining.
+// Nothing is added when SESSION_INDEX_SUMMARIZE_BUDGET is already set (it wins)
+// or the lite preset is active (budget 0: summaries stay off).
 func hookBudgetEnv() []string {
 	if config.WithLegacy(os.Getenv)("SESSION_INDEX_SUMMARIZE_BUDGET") != "" {
 		return nil
 	}
-	hook := config.PresetInfo{}.HookSummarizeBudget()
+	hook := config.Config{}.HookSummarizeBudget()
 	if cfg, err := loadConfig(); err == nil {
-		hook = cfg.Active.HookSummarizeBudget()
+		hook = cfg.HookSummarizeBudget()
 	}
 	if hook <= 0 {
 		return nil

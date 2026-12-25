@@ -26,7 +26,7 @@ func TestCLIConfigSetKeepsTheRestAndValidates(t *testing.T) {
 	doc["pricing"] = map[string]any{"models": map[string]any{"my-model": map[string]any{"input": 1.5, "output": 2, "cache_read": 0.1, "cache_write_5m": 1.8, "cache_write_1h": 3}}}
 	b, _ = json.Marshal(doc)
 	os.WriteFile(p, b, 0o644)
-	if code, _, e := runCLI(t, "config", "set", "summarize.enabled=false", "summarize.model=some-model"); code != 0 {
+	if code, _, e := runCLI(t, "config", "set", "summarize.enabled=false", "summarize.model=some-model", "summarize.auto_budget_minutes=3"); code != 0 {
 		t.Fatalf("second set: %d %q", code, e)
 	}
 	doc = nil
@@ -40,7 +40,7 @@ func TestCLIConfigSetKeepsTheRestAndValidates(t *testing.T) {
 	search, _ := doc["search"].(map[string]any)
 	peers, _ := paths["peers"].([]any)
 	if paths["profile"] != "workstation" || pub["enabled"] != true || pub["idle_minutes"] != float64(45) || len(peers) != 2 || peers[1] != "/b/archive.db" ||
-		sum["enabled"] != false || sum["model"] != "some-model" || search["default_k"] != float64(7) || doc["pricing"] == nil {
+		sum["enabled"] != false || sum["model"] != "some-model" || sum["auto_budget_minutes"] != float64(3) || search["default_k"] != float64(7) || doc["pricing"] == nil {
 		t.Fatalf("config after two sets: %s", b)
 	}
 	// The effective config shows them.

@@ -39,6 +39,7 @@ var settableMeta = []struct{ key, typ, help string }{
 	{"embed.model", "string", "embedding model; changing it needs rebuild-derived and embed"},
 	{"summarize.model", "string", "summarizer model"},
 	{"summarize.enabled", "bool", "summarize tool output, file changes and assets"},
+	{"summarize.auto_budget_minutes", "int", "time limit of the summarize phase of an automatic run (minutes)"},
 }
 
 // settableEnv names the environment variable that overrides a settable key.
