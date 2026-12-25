@@ -411,3 +411,22 @@ func (s *BedrockSummarizer) Health(ctx context.Context) error {
 	}
 	return err
 }
+
+// Ready returns Ready without a call: Health is a billable request, and on-demand
+// models have no load step.
+func (e *BedrockEmbedder) Ready(context.Context) (State, error) { return Ready, nil }
+
+// Warm does nothing: a hosted model has no load step.
+func (e *BedrockEmbedder) Warm(context.Context) error { return nil }
+
+// Ready returns Ready without a call: Health is a billable request, and on-demand
+// models have no load step.
+func (s *BedrockSummarizer) Ready(context.Context) (State, error) { return Ready, nil }
+
+// Warm does nothing: a hosted model has no load step.
+func (s *BedrockSummarizer) Warm(context.Context) error { return nil }
+
+var (
+	_ Readier = (*BedrockEmbedder)(nil)
+	_ Readier = (*BedrockSummarizer)(nil)
+)

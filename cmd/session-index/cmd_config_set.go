@@ -33,6 +33,8 @@ var settable = map[string]func(string) (any, error){
 	"summarize.model":               setString,
 	"summarize.enabled":             setBool,
 	"summarize.auto_budget_minutes": setInt,
+	"warmup.mode":                   setString,
+	"warmup.timeout_s":              setInt,
 }
 
 func setString(v string) (any, error) { return strings.TrimSpace(v), nil }

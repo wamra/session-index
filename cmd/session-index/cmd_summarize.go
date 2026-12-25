@@ -150,6 +150,15 @@ func runSummarize(sig context.Context, st *store.Store, o summarize.Opts, model 
 		return 1
 	}
 	defer lk.Release()
+	// The model is checked, and loaded when it is cold, before the budget starts:
+	// the load is not charged to it. A run with nothing to do loads nothing.
+	if todo, err := summarize.AnyPending(sig, st, o); err == nil && todo {
+		wu := cfg.Warmup
+		gerr := provider.Gate(sig, sum, wu.Mode, time.Duration(wu.TimeoutS)*time.Second, sumModelName(cfg, model), sumEndpoint(cfg.Summarize))
+		if gerr != nil {
+			return summarizeStopped(gerr, cfg, strict, errw)
+		}
+	}
 	ctx := sig
 	if budget > 0 {
 		var cancel context.CancelFunc
@@ -181,17 +190,41 @@ func runSummarize(sig context.Context, st *store.Store, o summarize.Opts, model 
 	case errors.As(err, &capErr):
 		fmt.Fprintf(out, "summarize: %v (summarize.max_items_per_day)\n", capErr)
 		return 0
+	default:
+		return summarizeStopped(err, cfg, strict, errw)
+	}
+}
+
+// sumModelName is the model a run uses: the --model override, else summarize.model.
+func sumModelName(cfg config.Config, override string) string {
+	if override != "" {
+		return override
+	}
+	return cfg.Summarize.Model
+}
+
+// summarizeStopped reports why a run ended on a provider failure and returns the
+// exit code. A server that is unreachable, a model it does not have and a load
+// that did not finish leave every item pending and are an error only when strict.
+func summarizeStopped(err error, cfg config.Config, strict bool, errw io.Writer) int {
+	var missing *provider.MissingError
+	var warmErr *provider.WarmError
+	switch {
 	case errors.Is(err, provider.ErrAuth):
 		fmt.Fprintf(errw, "summarize: %s; remaining items stay pending\n", authLine(err, cfg.Summarize.Provider, cfg.Summarize.BaseURL, cfg.Summarize.APIKeyEnv))
 		return 1
+	case errors.As(err, &missing):
+		fmt.Fprintf(errw, "summarize: model %s is not installed at %s; remaining items stay pending\n", missing.Model, missing.Where)
+	case errors.As(err, &warmErr):
+		fmt.Fprintf(errw, "warning: summarize: %v (server reachable, warmup.timeout_s is %d); remaining items stay pending\n", warmErr, cfg.Warmup.TimeoutS)
 	case summarize.Down(err):
 		fmt.Fprintf(errw, "summarize: %s unreachable at %s (%v); remaining items stay pending\n", cfg.Summarize.Provider, sumEndpoint(cfg.Summarize), err)
-		if strict {
-			return 1
-		}
-		return 0
 	default:
 		fmt.Fprintf(errw, "summarize: %v\n", err)
 		return 1
 	}
+	if strict {
+		return 1
+	}
+	return 0
 }

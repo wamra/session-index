@@ -19,6 +19,8 @@ func tokenOllama(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api/tags", "/api/ps": // the models are installed and loaded
+			fmt.Fprint(w, `{"models":[{"name":"embeddinggemma:latest","model":"embeddinggemma:latest"},{"name":"gemma4:e4b","model":"gemma4:e4b"}]}`)
 		case "/api/embed":
 			var req struct {
 				Input []string `json:"input"`

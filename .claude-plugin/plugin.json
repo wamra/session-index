@@ -130,6 +130,21 @@
       "min": 1,
       "max": 240
     },
+    "model_warmup": {
+      "type": "string",
+      "title": "Model warm-up",
+      "description": "Load a local model before an automatic run uses it. auto: only when the model is installed but not loaded. on: always. off: never.",
+      "default": "auto",
+      "options": ["auto", "on", "off"]
+    },
+    "model_warmup_timeout_seconds": {
+      "type": "number",
+      "title": "Model warm-up time limit (seconds)",
+      "description": "How long loading the model may take before the run gives up and leaves its items pending.",
+      "default": 120,
+      "min": 10,
+      "max": 900
+    },
     "preset": {
       "type": "string",
       "title": "Capacity preset",

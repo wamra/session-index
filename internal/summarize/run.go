@@ -675,3 +675,29 @@ func store1(ctx context.Context, st *store.Store, t Target, text, model, reason 
 	}
 	return tx.Commit()
 }
+
+// AnyPending reports whether Run would find something to send: no embed backlog
+// stops it first (Opts.Backlog), and an item is waiting in one of the kinds in
+// use. The daily cap is not looked at. A caller uses it to leave the model alone
+// for a run that has nothing to do.
+func AnyPending(ctx context.Context, st *store.Store, o Opts) (bool, error) {
+	if o.Backlog != nil {
+		n, err := o.Backlog(ctx)
+		if err != nil || n > 0 {
+			return false, err
+		}
+	}
+	for _, k := range []string{KindTool, KindChange, KindAsset} {
+		if !o.has(k) {
+			continue
+		}
+		ts, err := PendingMax(ctx, st.DB(), k, 1, o.MaxInputChars)
+		if err != nil {
+			return false, err
+		}
+		if len(ts) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}

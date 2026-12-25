@@ -40,6 +40,8 @@ var settableMeta = []struct{ key, typ, help string }{
 	{"summarize.model", "string", "summarizer model"},
 	{"summarize.enabled", "bool", "summarize tool output, file changes and assets"},
 	{"summarize.auto_budget_minutes", "int", "time limit of the summarize phase of an automatic run (minutes)"},
+	{"warmup.mode", "string", "load a local model before an automatic run uses it: auto (only when installed but not loaded), on, off"},
+	{"warmup.timeout_s", "int", "how long loading the model may take, in seconds (10 to 900, default 120)"},
 }
 
 // settableEnv names the environment variable that overrides a settable key.

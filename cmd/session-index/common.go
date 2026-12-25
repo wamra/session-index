@@ -556,8 +556,11 @@ func drainOnce(ctx context.Context, st *store.Store, batch int, strict bool, out
 		return 1, false
 	}
 	limit, _ := cfg.Embed.DailyCap()
-	n, err := embed.DrainCapped(metrics.With(ctx, metricsFor(st, errw)), st, emb, batch, limit, nil)
+	wu := embed.Warmup{Mode: cfg.Warmup.Mode, Timeout: time.Duration(cfg.Warmup.TimeoutS) * time.Second, Model: cfg.Embed.Model, Where: embedEndpoint(cfg.Embed)}
+	n, err := embed.DrainPrepared(metrics.With(ctx, metricsFor(st, errw)), st, emb, batch, limit, nil, wu)
 	var capErr *embed.ErrDailyCap
+	var missing *provider.MissingError
+	var warmErr *provider.WarmError
 	switch {
 	case errors.As(err, &capErr):
 		fmt.Fprintf(out, "embedded %d chunks; embed: %v (embed.max_items_per_day)\n", n, capErr)
@@ -567,6 +570,19 @@ func drainOnce(ctx context.Context, st *store.Store, batch int, strict bool, out
 		return 0, false
 	case errors.Is(err, embed.ErrLocked):
 		return 0, true
+	case errors.As(err, &missing):
+		pending, _ := embed.ChunksPending(ctx, st)
+		fmt.Fprintf(errw, "embed: model %s is not installed at %s; %d chunks stay pending\n", missing.Model, missing.Where, pending)
+		if strict {
+			return 1, false
+		}
+		return 0, false
+	case errors.As(err, &warmErr):
+		fmt.Fprintf(errw, "warning: embed: %v (server reachable, warmup.timeout_s is %d); chunks stay pending\n", warmErr, cfg.Warmup.TimeoutS)
+		if strict {
+			return 1, false
+		}
+		return 0, false
 	case errors.Is(err, provider.ErrAuth):
 		fmt.Fprintf(errw, "embed: %s; embedded %d chunks, rest stay pending\n", authLine(err, cfg.Embed.Provider, cfg.Embed.BaseURL, cfg.Embed.APIKeyEnv), n)
 		return 1, false

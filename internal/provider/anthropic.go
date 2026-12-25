@@ -98,3 +98,26 @@ func (s *AnthropicSummarizer) Health(ctx context.Context) error {
 	defer resp.Body.Close()
 	return statusError(resp)
 }
+
+// Ready proves the server is reachable with GET /v1/models?limit=1, which is
+// free. A key the server rejects still counts as Ready: the rejection surfaces
+// on the real call, as it does today.
+func (s *AnthropicSummarizer) Ready(ctx context.Context) (State, error) {
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	resp, err := requestWith(ctx, s.HTTP, http.MethodGet, s.BaseURL+"/v1/models?limit=1", s.headers(), nil)
+	if err != nil {
+		if parent.Err() != nil {
+			return Down, parent.Err()
+		}
+		return Down, nil
+	}
+	defer resp.Body.Close()
+	return probeStatus(resp.StatusCode), nil
+}
+
+// Warm does nothing: a hosted model has no load step.
+func (s *AnthropicSummarizer) Warm(context.Context) error { return nil }
+
+var _ Readier = (*AnthropicSummarizer)(nil)

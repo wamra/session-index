@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -40,6 +42,7 @@ type OpenAIEmbedder struct {
 	docPrefix, queryPrefix    string
 	dims                      dimTracker
 	guard                     remoteGuard
+	lm                        atomic.Bool // LM Studio's model list answered (see Ready)
 }
 
 func newOpenAIEmbedder(c EmbedConfig) *OpenAIEmbedder {
@@ -167,6 +170,7 @@ type OpenAISummarizer struct {
 	Temperature               float64
 	HTTP                      *http.Client
 	guard                     remoteGuard
+	lm                        atomic.Bool // LM Studio's model list answered (see Ready)
 }
 
 // Verify refuses a model that a local server runs off this machine, without
@@ -241,3 +245,129 @@ func (s *OpenAISummarizer) Health(ctx context.Context) error {
 		return err
 	})
 }
+
+// openAIState is Ready for both OpenAI drivers. At a local address it first
+// asks LM Studio's model list (GET /api/v1/models), which says whether the
+// model is loaded; lm reports that this list answered, which is what Warm
+// needs. A server that does not serve that list (another local server, or a
+// hosted one) is asked GET /v1/models, which only proves it is reachable. No
+// request here is billable.
+func openAIState(ctx context.Context, hc *http.Client, base, key, model string) (st State, lm bool, err error) {
+	if err := CheckModelName(OpenAI, base, model); err != nil {
+		return Down, false, err
+	}
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if localHost(base) {
+		st, ok, err := lmStudioState(ctx, hc, base, key, model)
+		if parent.Err() != nil {
+			return Down, false, parent.Err()
+		}
+		if err == nil && ok {
+			return st, true, nil
+		}
+	}
+	resp, err := request(ctx, hc, http.MethodGet, base+"/v1/models", key, nil)
+	if err != nil {
+		if parent.Err() != nil {
+			return Down, false, parent.Err()
+		}
+		return Down, false, nil
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	return probeStatus(resp.StatusCode), false, nil
+}
+
+// lmStudioState reads LM Studio's model list. ok is false when the server does
+// not serve it or the answer is not that list; the caller then falls back.
+func lmStudioState(ctx context.Context, hc *http.Client, base, key, model string) (st State, ok bool, err error) {
+	resp, err := request(ctx, hc, http.MethodGet, base+"/api/v1/models", key, nil)
+	if err != nil {
+		return Down, false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return Down, false, nil
+	}
+	var body struct {
+		Models []lmModel `json:"models"`
+		Data   []lmModel `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxTagsBytes)).Decode(&body); err != nil {
+		return Down, false, nil
+	}
+	list := body.Models
+	if list == nil {
+		list = body.Data
+	}
+	if list == nil {
+		return Down, false, nil
+	}
+	for _, m := range list {
+		name := m.Key
+		if name == "" {
+			name = m.ID
+		}
+		if name != model && !listed([]string{name}, model) {
+			continue
+		}
+		switch {
+		case m.Loaded == nil:
+			return Down, false, nil // an entry that does not say whether it is loaded
+		case len(m.Loaded) == 0:
+			return Cold, true, nil
+		}
+		return Ready, true, nil
+	}
+	return Missing, true, nil
+}
+
+// lmModel is one entry of LM Studio's GET /api/v1/models.
+type lmModel struct {
+	Key    string            `json:"key"`
+	ID     string            `json:"id"`
+	Loaded []json.RawMessage `json:"loaded_instances"`
+}
+
+// lmStudioLoad asks LM Studio to load the model (POST /api/v1/models/load).
+func lmStudioLoad(ctx context.Context, hc *http.Client, base, key, model string) error {
+	body, _ := json.Marshal(map[string]any{"model": model})
+	return postDrain(ctx, hc, base+"/api/v1/models/load", key, body)
+}
+
+// Ready reports the state of the model (see openAIState).
+func (e *OpenAIEmbedder) Ready(ctx context.Context) (State, error) {
+	st, lm, err := openAIState(ctx, e.HTTP, e.BaseURL, apiKey(e.APIKeyEnv), e.Model)
+	e.lm.Store(lm)
+	return st, err
+}
+
+// Warm loads the model through LM Studio, and only when its model list answered.
+func (e *OpenAIEmbedder) Warm(ctx context.Context) error {
+	if !e.lm.Load() {
+		return nil
+	}
+	return lmStudioLoad(ctx, e.HTTP, e.BaseURL, apiKey(e.APIKeyEnv), e.Model)
+}
+
+// Ready reports the state of the model (see openAIState).
+func (s *OpenAISummarizer) Ready(ctx context.Context) (State, error) {
+	st, lm, err := openAIState(ctx, s.HTTP, s.BaseURL, apiKey(s.APIKeyEnv), s.Model)
+	s.lm.Store(lm)
+	return st, err
+}
+
+// Warm loads the model through LM Studio, and only when its model list answered.
+func (s *OpenAISummarizer) Warm(ctx context.Context) error {
+	if !s.lm.Load() {
+		return nil
+	}
+	return lmStudioLoad(ctx, s.HTTP, s.BaseURL, apiKey(s.APIKeyEnv), s.Model)
+}
+
+var (
+	_ Readier = (*OpenAIEmbedder)(nil)
+	_ Readier = (*OpenAISummarizer)(nil)
+)

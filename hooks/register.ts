@@ -223,6 +223,7 @@ type Options = {
   machine_name?: string; archive_path?: string; publish_enabled?: boolean; publish_folder?: string; publish_idle_minutes?: number
   publish_max_hours?: number; peers?: string; embed_model?: string; summarize_enabled?: boolean; summarize_model?: string
   auto_time_limit_minutes?: number
+  model_warmup?: string; model_warmup_timeout_seconds?: number
 }
 
 const SETTINGS_TIMEOUT_MS = 5000
@@ -242,6 +243,8 @@ const SETTINGS = [
   ['summarize_enabled', 'summarize.enabled', true],
   ['summarize_model', 'summarize.model', 'gemma4:e4b'],
   ['auto_time_limit_minutes', 'summarize.auto_budget_minutes', 10],
+  ['model_warmup', 'warmup.mode', 'auto'],
+  ['model_warmup_timeout_seconds', 'warmup.timeout_s', 120],
 ] as const
 
 // Which settings to save: those whose value differs from what was saved last (at first, from the default). A setting

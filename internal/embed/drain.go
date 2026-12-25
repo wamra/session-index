@@ -65,6 +65,24 @@ func (e *ErrDailyCap) Error() string {
 // (0 = unlimited) were sent to the provider on the current UTC day, counted in
 // the archive's meta table across runs. now is the clock (nil = time.Now).
 func DrainCapped(ctx context.Context, st *store.Store, c provider.Embedder, batch, maxPerDay int, now func() time.Time) (int, error) {
+	return DrainPrepared(ctx, st, c, batch, maxPerDay, now, Warmup{})
+}
+
+// Warmup says how a drain prepares its model: provider.Gate with Mode and
+// Timeout, wording its errors with Model and Where (the server address). The
+// zero value (no Mode) makes no request before the drain.
+type Warmup struct {
+	Mode         string
+	Timeout      time.Duration
+	Model, Where string
+}
+
+// DrainPrepared is DrainCapped that first checks the model with wu, once the
+// embed lock is held and only when chunks are waiting, so an empty queue loads
+// nothing. A model the server does not have returns *provider.MissingError, an
+// unreachable server an error wrapping provider.ErrDown, a load that did not
+// finish a *provider.WarmError; no embed request has been sent in any of them.
+func DrainPrepared(ctx context.Context, st *store.Store, c provider.Embedder, batch, maxPerDay int, now func() time.Time, wu Warmup) (int, error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -85,6 +103,15 @@ func DrainCapped(ctx context.Context, st *store.Store, c provider.Embedder, batc
 	// first request instead
 	if err := provider.Verify(ctx, c); errors.Is(err, provider.ErrRemoteModel) {
 		return 0, err
+	}
+	if wu.Mode != "" {
+		if n, err := ChunksPending(ctx, st); err != nil {
+			return 0, err
+		} else if n > 0 {
+			if err := provider.Gate(ctx, c, wu.Mode, wu.Timeout, wu.Model, wu.Where); err != nil {
+				return 0, err
+			}
+		}
 	}
 	if c.Dims() == 0 { // unknown size: detect it with one probe request
 		if _, err := c.Embed(ctx, []string{"dimension probe"}, ""); err != nil {

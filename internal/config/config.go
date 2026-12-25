@@ -34,6 +34,8 @@ type Config struct {
 	// cache reads and the two cache-write lifetimes.
 	Pricing usage.PricingConfig `json:"pricing"`
 	Publish PublishConfig       `json:"publish"`
+	// Warmup says whether a run loads its model first and how long that may take.
+	Warmup WarmupConfig `json:"warmup"`
 
 	// Active is the preset Load resolved (the zero value is custom). Never read from the file.
 	Active PresetInfo `json:"-"`
@@ -50,6 +52,26 @@ type Paths struct {
 	Peers     []string `json:"peers,omitempty"`      // peer archives to search; empty = discover next to the profile folder
 	Profile   string   `json:"profile,omitempty"`    // this machine's name in the archive; empty = the name of the folder ~/.claude resolves to
 	Publish   string   `json:"publish,omitempty"`    // folder for this machine's published replica, normally a synced one
+}
+
+// WarmupConfig is the "warmup" section: before an automatic model stage the run
+// checks that the model is installed and, when it is installed but not loaded,
+// may load it. Mode is auto (load only a cold model), on (always ask the driver
+// to load) or off (never); TimeoutS bounds the load in seconds (10..900).
+type WarmupConfig struct {
+	Mode     string `json:"mode,omitempty"`
+	TimeoutS int    `json:"timeout_s,omitempty"`
+}
+
+// validate checks the warm-up keys of a resolved config.
+func (w WarmupConfig) validate() error {
+	if !provider.ValidWarmupMode(w.Mode) {
+		return fmt.Errorf("warmup.mode must be auto, on or off, got %q", w.Mode)
+	}
+	if w.TimeoutS < 10 || w.TimeoutS > 900 {
+		return fmt.Errorf("warmup.timeout_s must be between 10 and 900, got %d", w.TimeoutS)
+	}
+	return nil
 }
 
 // SearchConfig holds the search knobs that change no stored data.
@@ -245,6 +267,10 @@ func (c Config) Resolved() Config {
 	}
 	def(&c.Search.DefaultK, 10)
 	def(&c.Summarize.AutoBudgetMinutes, 10)
+	if c.Warmup.Mode == "" {
+		c.Warmup.Mode = provider.WarmupAuto
+	}
+	def(&c.Warmup.TimeoutS, 120)
 	def(&c.Publish.IdleMinutes, 30)
 	def(&c.Publish.MaxHours, 24)
 	def(&c.Search.RRFK, 60)
@@ -269,6 +295,9 @@ func (c Config) Validate() error {
 		if _, err := ParsePreset(c.Preset); err != nil {
 			return err
 		}
+	}
+	if err := c.Warmup.validate(); err != nil {
+		return err
 	}
 	for _, n := range []struct {
 		key string
@@ -326,11 +355,12 @@ type out struct {
 	// Pricing is shown only when the file sets it; `usage prices` lists the whole table.
 	Pricing *usage.PricingConfig `json:"pricing,omitempty"`
 	Publish PublishConfig        `json:"publish"`
+	Warmup  WarmupConfig         `json:"warmup"`
 }
 
 func (c Config) out(comment string) out {
 	e, s := c.Embed, c.Summarize
-	o := out{Comment: comment, Paths: c.Paths, Search: c.Search, Ingest: c.Ingest, Publish: c.Publish}
+	o := out{Comment: comment, Paths: c.Paths, Search: c.Search, Ingest: c.Ingest, Publish: c.Publish, Warmup: c.Warmup}
 	if p := c.Pricing; len(p.Models) > 0 || p.USGeoMultiplier != nil || p.WebSearchUSD != nil {
 		o.Pricing = &p
 	}
