@@ -2,33 +2,20 @@
 # Writes the release page text for a version to stdout: what changed since the
 # previous version tag, then the test figures of the last coverage run.
 #
-#   scripts/coverage.sh                       # produces the figures (.git/coverage)
+#   scripts/ci-local.sh                       # produces the figures for all three systems
 #   scripts/release-notes.sh v1.2.3 > docs/releases/v1.2.3.md
 #
-# usage: release-notes.sh [-c DIR] [-t NAME=FILE]... VERSION [PREVIOUS_TAG]
-#   -c DIR        coverage output to read (default: .git/coverage)
-#   -t NAME=FILE  the output of `go test -json ./...` on one more system, for its row of the
-#                 table, for example -t Linux=linux.json -t Windows=windows.json. The first row
-#                 is the system the coverage ran on.
+# usage: release-notes.sh VERSION [PREVIOUS_TAG]
 #
+# Stops unless the macOS, Linux and Windows jobs of scripts/ci-local.sh passed on this code.
 # VERSION need not be a tag yet: before the tag exists the changes are those up to HEAD.
-# The file is a draft. "What's new" holds the commit subjects, oldest first: rewrite them as what
-# a user gets. Every line that starts with "EDIT:" must be replaced by hand; the tag build
-# refuses a file that still has one.
+# The file is a draft: write "What's new", "Upgrading" and "Known issues" with
+# scripts/release-notes-prompt.md. The tag build refuses a file that still has a line
+# starting with "EDIT:".
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
-usage="usage: release-notes.sh [-c DIR] [-t NAME=FILE]... VERSION [PREVIOUS_TAG]"
-cov=".git/coverage"
-others=()
-while getopts "c:t:" opt; do
-  case "$opt" in
-    c) cov="$OPTARG" ;;
-    t) case "$OPTARG" in *=*) others+=("$OPTARG") ;; *) echo "$usage" >&2; exit 2 ;; esac ;;
-    *) echo "$usage" >&2; exit 2 ;;
-  esac
-done
-shift $((OPTIND - 1))
+usage="usage: release-notes.sh VERSION [PREVIOUS_TAG]"
 [ $# -ge 1 ] || { echo "$usage" >&2; exit 2; }
 version="$1"
 
@@ -41,8 +28,12 @@ fi
 range="$end"
 [ -z "$prev" ] || range="$prev..$end"
 
-[ -s "$cov/test.json" ] && [ -s "$cov/func.txt" ] ||
-  { echo "no coverage output in $cov: run scripts/coverage.sh first" >&2; exit 1; }
+logs="$(git rev-parse --absolute-git-dir)/ci-local"
+cov="$logs/coverage"
+for job in mac linux-arm64 windows; do
+  sha=$(cat "$logs/$job.commit" 2>/dev/null) && git diff --quiet "$sha" "$end" -- . ':!docs' ||
+    { echo "no passing '$job' run for this code: run scripts/ci-local.sh on a committed tree" >&2; exit 1; }
+done
 
 # Events of one action in one test output. Top-level tests are counted: a subtest has a slash in its name.
 events() { grep "\"Action\":\"$2\"" "$1" || true; }
@@ -52,7 +43,6 @@ row() {
   [ -s "$file" ] || { echo "no test output in $file" >&2; exit 1; }
   echo "| $name | $(events "$file" pass | count '"Test":"[^"/]*"') | $(events "$file" fail | count '"Test":"[^"/]*"') |"
 }
-case "$(uname -s)" in Darwin) here="macOS" ;; Linux) here="Linux" ;; *) here="Windows" ;; esac
 total=$(awk '/^total:/ {print $NF}' "$cov/func.txt")
 # The helper's own tests run matrices too; they are not scenarios of the product.
 combos=$(events "$cov/test.json" pass | grep -v '/internal/matrixtest"' | count '"Test":"[^"]*/combo:')
@@ -74,8 +64,9 @@ echo "## Tested"
 echo
 echo "| System | Tests passed | Failed |"
 echo "|---|---|---|"
-row "$here" "$cov/test.json"
-for o in ${others[@]+"${others[@]}"}; do row "${o%%=*}" "${o#*=}"; done
+row macOS "$cov/test.json"
+row Linux "$logs/linux-arm64.json"
+row Windows "$logs/windows.json"
 echo
 line="Code covered by tests: $total"
 [ "$((combos + scenarios))" -eq 0 ] || line="Scenarios checked: $((combos + scenarios)) · $line"

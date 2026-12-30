@@ -14,6 +14,10 @@ git diff --quiet HEAD && [ -z "$(git ls-files -o --exclude-standard)" ] || { ech
 ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || [ "$(git rev-parse "$TAG^{commit}")" = "$(git rev-parse HEAD)" ] ||
   { echo "release-local: tag $TAG already exists on another commit" >&2; exit 1; }
 SHA="$(git rev-parse --short=7 HEAD)"
+notes="docs/releases/$TAG.md"
+[ -s "$notes" ] || { echo "release-local: $notes is missing: write it with scripts/release-notes.sh" >&2; exit 1; }
+! grep -q '^EDIT:' "$notes" || { echo "release-local: $notes still has an EDIT: line" >&2; exit 1; }
+for os in macOS Linux Windows; do grep -q "^| $os |" "$notes" || { echo "release-local: $notes has no $os test row" >&2; exit 1; }; done
 
 echo "== release archives"
 scripts/build-release.sh "$TAG"

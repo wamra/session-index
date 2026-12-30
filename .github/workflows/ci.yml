@@ -107,6 +107,7 @@ jobs:
           notes="docs/releases/$GITHUB_REF_NAME.md"
           [ -s "$notes" ] || { echo "$notes is missing: write it with scripts/release-notes.sh before the tag" >&2; exit 1; }
           if grep -q '^EDIT:' "$notes"; then echo "$notes still has an EDIT: line" >&2; exit 1; fi
+          for os in macOS Linux Windows; do grep -q "^| $os |" "$notes" || { echo "$notes has no $os test row" >&2; exit 1; }; done
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$notes"
           else

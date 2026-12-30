@@ -32,7 +32,7 @@ isolated() { mkdir -p "$TMPROOT/home"; env HOME="$TMPROOT/home" USERPROFILE="$TM
 # The working tree (tracked and untracked, minus ignored files) as a tar stream.
 tree_tar() { git ls-files -z -co --exclude-standard | while IFS= read -r -d '' f; do [ -e "$f" ] && printf '%s\0' "$f"; done | COPYFILE_DISABLE=1 tar --null -T - -cf -; }  # no macOS ._ files
 
-job_mac() { isolated go vet ./... && isolated go test ./...; }
+job_mac() { isolated go vet ./... && isolated scripts/coverage.sh -o "$LOGS/coverage"; }
 
 linux() {
   # Docker Desktop's DNS sometimes fails a lookup: retry, then fall back to a local copy of the image.
@@ -44,12 +44,16 @@ linux() {
     -v ci-local-gomod-ci:/home/ci/go/pkg/mod -v "ci-local-gocache-ci-$1:/home/ci/.cache/go-build" "$IMAGE" \
     bash -c 'useradd -M -d /home/ci ci && chown ci:ci /home/ci /home/ci/go /home/ci/go/pkg /home/ci/go/pkg/mod /home/ci/.cache /home/ci/.cache/go-build &&
       mkdir /w && cd /w && tar -xf - && chown -R ci:ci /w &&
-      su ci -s /bin/bash -c "export PATH=/usr/local/go/bin:\$PATH HOME=/home/ci GOPATH=/home/ci/go GOTOOLCHAIN=local; go vet ./... && go test ./..."'
+      su ci -s /bin/bash -c "export PATH=/usr/local/go/bin:\$PATH HOME=/home/ci GOPATH=/home/ci/go GOTOOLCHAIN=local; go vet ./... >&2 && go test -timeout 20m -json ./..."'
 }
-job_linux-arm64() { linux arm64; }
+job_linux-arm64() { linux arm64 >"$LOGS/linux-arm64.json"; local s=$?; grep '"Action":"fail"' "$LOGS/linux-arm64.json"; return $s; }
 job_linux-amd64() { linux amd64; }
 
-job_windows() { "$WINCI" run --repo "$ROOT"; }
+# The repo's steps, then the tests once more as JSON for the release page.
+job_windows() {
+  "$WINCI" run --repo "$ROOT" || return 1
+  "$WINCI" run --repo "$ROOT" -- "go test -timeout 20m -json ./..." >"$LOGS/windows.json"
+}
 job_windows-x64() { WINCI_GO_ARCH=amd64 "$WINCI" run --repo "$ROOT"; }
 
 job_build() {
@@ -104,7 +108,11 @@ for j in "${JOBS[@]}"; do
   declare -F "job_$j" >/dev/null || { echo "unknown job: $j (jobs: ${ALL[*]} windows-x64)" >&2; exit 2; }
   start=$SECONDS
   printf '== %s ... ' "$j"
-  if "job_$j" >"$LOGS/$j.log" 2>&1; then s=PASS; else s=FAIL; failed=1; fi
+  rm -f "$LOGS/$j.commit"
+  if "job_$j" >"$LOGS/$j.log" 2>&1; then
+    s=PASS
+    [ -n "$(git status --porcelain -- . ':!docs')" ] || git rev-parse HEAD >"$LOGS/$j.commit"
+  else s=FAIL; failed=1; fi
   echo "$s ($((SECONDS - start))s, log $LOGS/$j.log)"
   RESULTS+=("$(printf '%-12s %s %5ss' "$j" "$s" "$((SECONDS - start))")")
 done
