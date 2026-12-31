@@ -29,6 +29,13 @@ func restoreSteps(sc *godog.ScenarioContext) {
 		}
 		return err
 	})
+	sc.Step(`^no vector is left without its chunk$`, func() error {
+		n, err := bw.count(`SELECT count(*) FROM chunk_vec WHERE id NOT IN (SELECT id FROM chunks)`)
+		if err == nil && n != 0 {
+			err = fmt.Errorf("%d stored vectors belong to no chunk", n)
+		}
+		return err
+	})
 	var folder string
 	newFolder := func() (string, error) {
 		d, err := os.MkdirTemp("", "bddrestore")

@@ -176,6 +176,7 @@ Feature: A transcript that changes between two runs is archived as it is now
     And the transcript is rewritten with one line about "pelican"
     When I sweep the archive again
     Then a <mode> search for "<query>" finds nothing
+    And no vector is left without its chunk
 
     Examples:
       | mode   | query     |
