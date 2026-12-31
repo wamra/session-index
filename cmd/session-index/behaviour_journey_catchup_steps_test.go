@@ -2,7 +2,7 @@ package main
 
 import (
 	"os"
-	"sync"
+
 	"time"
 
 	"github.com/cucumber/godog"
@@ -39,6 +39,9 @@ func catchUpSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the archive is swept and the embedding server is down$`, func() error {
 		return swept(func() error { jw.mu.Lock(); jw.embedMode = "down"; jw.mu.Unlock(); return nil })
 	})
+	sc.Step(`^the archive is swept and the embedding server answers with not JSON$`, func() error {
+		return swept(func() error { jw.mu.Lock(); jw.embedMode = "not JSON"; jw.mu.Unlock(); return nil })
+	})
 	sc.Step(`^the archive is swept and the summarizer is down$`, func() error {
 		return swept(func() error { jw.mu.Lock(); jw.chatMode = "down"; jw.mu.Unlock(); return nil })
 	})
@@ -53,16 +56,6 @@ func catchUpSteps(sc *godog.ScenarioContext) {
 	})
 	sc.Step(`^the mark of the interrupted encrypt run is removed$`, func() error { return os.Remove(store.MarkerPath(dbPath())) })
 	sc.Step(`^a sweep and an embed run at the same time$`, func() error {
-		var wg sync.WaitGroup
-		for i, args := range [][]string{{"sweep"}, {"embed"}} {
-			wg.Add(1)
-			go func(i int, args []string) {
-				defer wg.Done()
-				code, out, e := run2(args)
-				jwBoth[i] = cliResult{code, out, e}
-			}(i, args)
-		}
-		wg.Wait()
-		return nil
+		return atOnce(childArgs{args: []string{"sweep"}}, childArgs{args: []string{"embed"}})
 	})
 }

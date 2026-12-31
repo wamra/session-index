@@ -131,11 +131,14 @@ Feature: A transcript that changes between two runs is archived as it is now
       | is rewritten with one line about "pelican" |                          |
 
   @S-LIF-12
-  Scenario: The summaries of lines a rewrite replaced are no longer searched
+  Scenario: The summaries of lines a rewrite replaced are no longer searched; the summary of the session's tool-result file stays
     Given the archive is summarized and embedded again
+    And a full-text search for "quasarflux" finds 1 session
     And the transcript is rewritten with one line about "pelican"
     When I sweep the archive again
     Then no chunk of a superseded line is left
+    And a full-text search for "quasarflux" finds 0 sessions
+    And a full-text search for "zorblax" finds 1 session
 
   @S-LIF-13
   Scenario: A restore into a folder that already holds the transcript writes nothing

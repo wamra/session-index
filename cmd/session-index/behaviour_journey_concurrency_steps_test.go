@@ -49,14 +49,10 @@ func concurrencySteps(sc *godog.ScenarioContext) {
 		}
 		kind := map[string]string{"summarize": "chat", "embed": "embed"}[strings.Fields(line)[0]]
 		before := bw.oll.count(kind)
-		self, err := os.Executable()
+		cmd, err := childCmd(childArgs{args: strings.Fields(line)})
 		if err != nil {
 			return err
 		}
-		// The test binary runs the command line as a stress child
-		// (stress_main_test.go); the archive must lie inside the scratch folder.
-		cmd := exec.Command(self, strings.Fields(line)...)
-		cmd.Env = append(os.Environ(), stressChildEnv+"=1", stressScratchEnv+"="+filepath.Dir(filepath.Dir(dbPath())))
 		var out strings.Builder
 		cmd.Stdout, cmd.Stderr = &out, &out
 		if err := cmd.Start(); err != nil {
@@ -104,34 +100,11 @@ func concurrencySteps(sc *godog.ScenarioContext) {
 	})
 
 	sc.Step(`^two sweeps run at the same time$`, func() error {
-		var wg sync.WaitGroup
-		for i := range jwBoth {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				code, out, e := run2([]string{"sweep"})
-				jwBoth[i] = cliResult{code, out, e}
-			}(i)
-		}
-		wg.Wait()
-		return nil
+		return atOnce(childArgs{args: []string{"sweep"}}, childArgs{args: []string{"sweep"}})
 	})
 	sc.Step(`^the hook ingests it while a sweep runs$`, func() error {
-		stdin = strings.NewReader(fmt.Sprintf(`{"session_id":%q,"transcript_path":%q}`, tsid, bw.transcript))
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			code, out, e := run2([]string{"ingest", "--stdin-hook"})
-			jwBoth[0] = cliResult{code, out, e}
-		}()
-		go func() {
-			defer wg.Done()
-			code, out, e := run2([]string{"sweep"})
-			jwBoth[1] = cliResult{code, out, e}
-		}()
-		wg.Wait()
-		return nil
+		hook := fmt.Sprintf(`{"session_id":%q,"transcript_path":%q}`, tsid, bw.transcript)
+		return atOnce(childArgs{args: []string{"ingest", "--stdin-hook"}, stdin: hook}, childArgs{args: []string{"sweep"}})
 	})
 	sc.Step(`^both exit with code (\d+)$`, func(want int) error {
 		for _, r := range jwBoth {
@@ -141,4 +114,56 @@ func concurrencySteps(sc *godog.ScenarioContext) {
 		}
 		return nil
 	})
+}
+
+// childArgs is one command line for a separate process, with its standard input.
+type childArgs struct {
+	args  []string
+	stdin string
+}
+
+// childCmd is the test binary set up to run the command line as a stress
+// child (stress_main_test.go); the archive must lie inside the scratch folder.
+func childCmd(a childArgs) (*exec.Cmd, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(self, a.args...)
+	cmd.Env = append(os.Environ(), stressChildEnv+"=1", stressScratchEnv+"="+filepath.Dir(filepath.Dir(dbPath())))
+	cmd.Stdin = strings.NewReader(a.stdin)
+	return cmd, nil
+}
+
+// atOnce starts each command line as its own process, all at the same time,
+// waits for all of them and keeps what they left in jwBoth.
+func atOnce(runs ...childArgs) error {
+	var wg sync.WaitGroup
+	errs := make([]error, len(runs))
+	for i, a := range runs {
+		cmd, err := childCmd(a)
+		if err != nil {
+			return err
+		}
+		var out, e strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &e
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			err := cmd.Wait()
+			code := 0
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				code = ee.ExitCode()
+			} else if err != nil {
+				errs[i] = err
+			}
+			jwBoth[i] = cliResult{code, out.String(), e.String()}
+		}(i)
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }

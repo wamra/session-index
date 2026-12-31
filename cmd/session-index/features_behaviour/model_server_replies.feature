@@ -8,6 +8,14 @@ Feature: A model server that answers wrongly costs no work and is reported
   and stays pending (summary_outcomes.feature). Search falls back to full text
   when the embedder is down and says so; a mode that needs vectors fails.
 
+  The classes of a reply are the ones internal/provider defines (provider.go,
+  "Error classes shared by all drivers"; ollama.go Summarize): HTTP 404, 408,
+  429 and 5xx and a dropped connection are ErrDown (unreachable or refusing
+  service: nothing is parked, the work stays pending); a reply that is not the
+  vectors asked for is ErrBroken (failing systemically); a summarizer reply
+  that cannot be read is an item failure "bad response", and an empty one the
+  item failure "empty", which are parked.
+
   @S-MSV-01
   Scenario Outline: The embedding server answers with <reply>
     Given the archive is swept

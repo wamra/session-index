@@ -11,17 +11,19 @@ Feature: An archive that another version changed
     Given the archive is swept
     And the transcript gets a new line about "pelican"
     And the archive records a breaking migration from a newer version
+    And I note the archive's counts
     When I run "<command>"
     Then the exit code is <code>
+    And <effect>
     And a full-text search for "pelican" finds 0 sessions
 
     Examples:
-      | command                      | outcome                  | code |
-      | embed                        | refuses to write         | 1    |
-      | summarize                    | refuses to write         | 1    |
-      | rebuild-derived              | refuses to write         | 1    |
-      | search zebrafish --mode fts  | still reads              | 0    |
-      | status --json                | still reads              | 0    |
+      | command                     | outcome                          | code | effect                                       |
+      | embed                       | refuses to embed                 | 1    | every chunk is still waiting for its vector  |
+      | summarize                   | refuses to summarize             | 1    | the summaries table holds 0 ok rows          |
+      | rebuild-derived             | refuses to drop and rebuild      | 1    | the archive's lines are the ones I noted     |
+      | search zebrafish --mode fts | still reads                      | 0    | standard output contains "zebrafish"         |
+      | status --json               | still reads                      | 0    | standard output contains "indexes"           |
 
   @S-UPG-02
   Scenario: The hook on an archive a newer version changed in a breaking way exits 0 and archives nothing

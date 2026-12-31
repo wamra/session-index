@@ -12,6 +12,7 @@ import (
 )
 
 func stageSteps(sc *godog.ScenarioContext) {
+	registerLockSteps(sc) // locked_archive.feature
 	summarized := func(again bool) error {
 		if err := sweepStep(true); err != nil {
 			return err
@@ -138,5 +139,18 @@ func upgradeSteps(sc *godog.ScenarioContext) {
 			return fmt.Errorf("%d migration rows, %d distinct ids, highest %d: want each of 1..%d once", n, distinct, max, max)
 		}
 		return nil
+	})
+}
+
+func registerLockSteps(sc *godog.ScenarioContext) {
+	sc.Step(`^the archive is encrypted and its key is locked$`, func() error {
+		cheapKeys := kdfParams
+		kdfParams = keys.Params{Time: 1, MemoryKiB: 64, Threads: 1}
+		bw.release = append(bw.release, func() { kdfParams = cheapKeys })
+		stdin = strings.NewReader(testPass + "\n")
+		if err := checkExit(bw.run("encrypt"), 0); err != nil {
+			return err
+		}
+		return checkExit(bw.run("lock"), 0)
 	})
 }

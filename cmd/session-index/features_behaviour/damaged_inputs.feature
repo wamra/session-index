@@ -32,28 +32,31 @@ Feature: Damaged or missing inputs never cost what was already archived
     When the hook is given <input>
     Then the exit code is 0
     And standard output is empty
-    And the archive's counts are the ones I noted
+    And the archive's lines are the ones I noted
+    And standard error <says>
 
     Examples:
-      | input                                       |
-      | a JSON object without a transcript path      |
-      | a transcript path that is a folder           |
-      | a JSON array instead of an object            |
+      | input                                   | says                                                   |
+      | a JSON object without a transcript path | contains "missing transcript_path"                     |
+      | a transcript path that is a folder      | contains "is not a recognised transcript path"         |
+      | a transcript path of an empty file      | is empty                                               |
+      | a JSON array instead of an object       | contains "cannot unmarshal array"                      |
 
   @S-DMG-03
   Scenario Outline: An archive file that holds <damage> is refused and left as it was
     Given the archive file holds <damage>
     When I run "sweep"
     Then the exit code is 1
+    And standard error contains "<says>"
     And the archive file is byte for byte as it was
     When I run "stats"
     Then the exit code is 1
     And the archive file is byte for byte as it was
 
     Examples:
-      | damage                     |
-      | 8 KiB of random bytes       |
-      | a SQLite header and nothing else |
+      | damage                           | says                                     |
+      | 8 KiB of random bytes            | is not a plaintext SQLite database       |
+      | a SQLite header and nothing else | file is not a database                   |
 
   @S-DMG-04
   Scenario: An archive file of zero bytes is taken as a new archive

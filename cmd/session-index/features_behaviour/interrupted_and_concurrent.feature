@@ -75,7 +75,7 @@ Feature: A run that is stopped, limited or overlaps another loses nothing
       | usage --by day --own         | 2026-                       |
 
   @S-INT-06
-  Scenario: Two sweeps at the same time archive each line once
+  Scenario: Two sweeps at the same time, each its own process, archive each line once
     Given the transcript gets a new line about "pelican"
     When two sweeps run at the same time
     Then both exit with code 0
@@ -83,7 +83,7 @@ Feature: A run that is stopped, limited or overlaps another loses nothing
     And the archive holds 0 superseded lines of the transcript
 
   @S-INT-07
-  Scenario: The hook and a sweep at the same time archive each line once
+  Scenario: The hook and a sweep at the same time, each its own process, archive each line once
     Given a transcript to ingest
     When the hook ingests it while a sweep runs
     Then both exit with code 0
@@ -110,7 +110,7 @@ Feature: A run that is stopped, limited or overlaps another loses nothing
     And 3 items are still waiting for a summary
 
   @S-INT-10
-  Scenario: A sweep and an embed at the same time both finish and archive each line once
+  Scenario: A sweep and an embed at the same time, each its own process, both finish and archive each line once
     Given the archive is swept
     And the transcript gets a new line about "pelican"
     When a sweep and an embed run at the same time

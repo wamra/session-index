@@ -134,4 +134,3 @@ func restoreSteps(sc *godog.ScenarioContext) {
 		return nil
 	})
 }
-

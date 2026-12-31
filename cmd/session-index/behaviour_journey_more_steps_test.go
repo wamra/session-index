@@ -105,6 +105,12 @@ func damagedSteps(sc *godog.ScenarioContext) {
 		bw.run("ingest", "--stdin-hook")
 		return nil
 	})
+	sc.Step(`^standard error is empty$`, func() error {
+		if bw.last.err != "" {
+			return fmt.Errorf("standard error is %q", bw.last.err)
+		}
+		return nil
+	})
 	sc.Step(`^standard output is empty$`, func() error {
 		if bw.last.out != "" {
 			return fmt.Errorf("standard output is %q", bw.last.out)
@@ -196,4 +202,3 @@ func notWindowsOrRoot() error {
 	}
 	return nil
 }
-

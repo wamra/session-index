@@ -16,7 +16,7 @@ Feature: What a catch-up run does and records when things go wrong
 
     Examples:
       | condition                         | setup                                                   | code | result | summarized | after                                         |
-      | nothing is waiting                | nothing is waiting in the archive                        | 0    | ran    | 0          | the model server was sent 0 summarize requests |
+      | the embedding server answers with something that is not JSON | the archive is swept and the embedding server answers with not JSON | 1 | error | 0 | every chunk is still waiting for its vector |
       | the summarizer refuses every item | the archive is swept and the summarizer refuses          | 0    | ran    | 0          | the summaries table holds 3 failed rows       |
       | a transcript grew since the sweep | the archive is swept and the transcript grew             | 0    | ran    | 3          | a full-text search for "pelican" finds 1 session |
 

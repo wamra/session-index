@@ -226,6 +226,18 @@ func journeySteps(sc *godog.ScenarioContext) {
 		jw.counts = c
 		return err
 	})
+	sc.Step(`^the archive's lines are the ones I noted$`, func() error {
+		c, err := journeyCounts()
+		if err != nil {
+			return err
+		}
+		for _, k := range []string{"records", "messages", "chunks", "sessions"} {
+			if c[k] != jw.counts[k] {
+				return fmt.Errorf("%s is %d, it was %d", k, c[k], jw.counts[k])
+			}
+		}
+		return nil
+	})
 	sc.Step(`^the archive's counts are the ones I noted$`, func() error {
 		c, err := journeyCounts()
 		if err != nil {
@@ -330,6 +342,12 @@ func (j *journeyState) chatHook(rw http.ResponseWriter, r *http.Request, body []
 	j.mu.Unlock()
 	switch mode {
 	case "":
+		// A changed file gets a summary of its own words, as fakeOllama does, so
+		// a scenario can tell it from the summaries of the other items.
+		if strings.Contains(string(body), "single file change") {
+			fmt.Fprint(rw, `{"message":{"content":"Replaced foo with bar in main.go quasarflux handler."}}`)
+			return true
+		}
 		return false
 	case "empty":
 		fmt.Fprint(rw, `{"message":{"content":""}}`)
