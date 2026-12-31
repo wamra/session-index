@@ -44,13 +44,13 @@ Behaviour scenarios (`cmd/session-index/features_behaviour/`, run by `TestBehavi
 
 | Feature file | Area | Scenarios | Gaps: known defects | Gaps: behaviour questions |
 |---|---|---|---|---|
-| `transcript_lifecycle.feature` | LIF | 19 | 2 | 1 |
-| `damaged_inputs.feature` | DMG | 20 | 0 | 3 |
+| `transcript_lifecycle.feature` | LIF | 22 | 2 | 1 |
+| `damaged_inputs.feature` | DMG | 21 | 3 | 0 |
 | `model_server_replies.feature` | MSV | 24 | 0 | 3 |
 | `interrupted_and_concurrent.feature` | INT | 16 | 1 | 0 |
 | `pipeline_stages.feature` | STG | 14 | 0 | 1 |
-| `status_attention.feature` | ATT | 9 | 2 | 0 |
-| `archive_from_another_version.feature` | UPG | 9 | 0 | 0 |
+| `status_attention.feature` | ATT | 10 | 2 | 0 |
+| `archive_from_another_version.feature` | UPG | 10 | 0 | 0 |
 | `catch_up_outcomes.feature` | CUP | 5 | 0 | 2 |
 | `locked_archive.feature` | LCK | 3 | 0 | 0 |
 
