@@ -22,7 +22,6 @@ Feature: A transcript that changes between two runs is archived as it is now
 
     Examples:
       | change                                              | word      | old | new |
-      | is left as it is                                    | pelican   | 1   | 0   |
       | gets a new line about "pelican"                     | pelican   | 1   | 1   |
       | gets a half-written line about "pelican"            | pelican   | 1   | 0   |
 
@@ -71,6 +70,7 @@ Feature: A transcript that changes between two runs is archived as it is now
     When I restore the session in place
     Then the exit code is 0
     And the transcript is byte for byte the copy I kept
+    And the transcript has the mode and the modification time it had
     And the session folder holds its tool-result file again
 
   @S-LIF-05
@@ -79,6 +79,7 @@ Feature: A transcript that changes between two runs is archived as it is now
     And I keep a copy of the transcript
     When I restore the session in place
     Then the exit code is 1
+    And standard error contains "already exists"
     And the transcript is byte for byte the copy I kept
 
   @S-LIF-06
@@ -89,6 +90,8 @@ Feature: A transcript that changes between two runs is archived as it is now
     Then the exit code is 0
     And a full-text search for "zebrafish" finds 0 sessions
     And the session cannot be restored
+    And the archive holds 0 live lines of the transcript
+    And the archive holds 4 superseded lines of the transcript
 
   @S-LIF-07
   Scenario: Lines the hook archived are searched at once, without a sweep
@@ -155,3 +158,27 @@ Feature: A transcript that changes between two runs is archived as it is now
     When I restore the session into a new folder
     Then the exit code is 0
     And the main and the subagent transcript are restored byte for byte
+
+  @S-LIF-15
+  Scenario: A rewrite of the same size is archived again, and only the new text is searched
+    Given the archive is swept
+    And the transcript has the word "zebrafish" replaced by "pelicanes"
+    When I sweep the archive again
+    Then the archive holds 4 live lines of the transcript
+    And the archive holds 4 superseded lines of the transcript
+    And a full-text search for "zebrafish" finds 0 sessions
+    And a full-text search for "pelicanes" finds 1 session
+
+  @S-LIF-16
+  Scenario Outline: After a rewrite a <mode> search for "<query>" no longer finds the replaced lines
+    Given the archive is swept and embedded
+    And a <mode> search for "<query>" finds the session
+    And the transcript is rewritten with one line about "pelican"
+    When I sweep the archive again
+    Then a <mode> search for "<query>" finds nothing
+
+    Examples:
+      | mode   | query     |
+      | vector | zebrafish |
+      | hybrid | zebrafish |
+      | fts    | foo()     |

@@ -1,12 +1,14 @@
 Feature: A run that is stopped, limited or overlaps another loses nothing
   `embed`, `summarize`, `sweep` and `backfill` stop on SIGINT or SIGTERM: work
   not yet written stays pending, their locks are released and they exit with
-  code 130 (README "Safe to leave on"). A run limited by --max or by its time
+  code 130 (README "Safe to leave on"); the scenarios here stop `summarize` and
+  `embed`, each a process of its own. A run limited by --max or by its time
   limit leaves the rest for the next run, which does it once. Read commands
-  work while another process is writing (README "Reads are read-only"). Two
-  writers that overlap archive each line once (the write lock of the archive),
-  and catch-up takes the same embed and summarize locks as the other commands,
-  so it never runs beside them (reference "Catch-up when idle").
+  work while another connection holds the write lock (README "Reads are
+  read-only"). Writers that start while the write lock is held wait for it, and
+  once it is let go each line is archived once. catch-up takes the same embed
+  and summarize locks as the other commands, so it never runs beside them
+  (reference "Catch-up when idle").
 
   @S-INT-01
   Scenario Outline: <command> stopped by <signal> while the model is answering
@@ -41,6 +43,8 @@ Feature: A run that is stopped, limited or overlaps another loses nothing
     Given the archive is swept and embedded
     And the model needs 2 seconds for every summarize request
     And I run "summarize --budget 1s"
+    And standard output contains "stopped at the budget of 1s"
+    And the summaries table holds 0 ok rows
     And the model server answers at once again
     When I run "summarize"
     Then the exit code is 0
@@ -58,9 +62,9 @@ Feature: A run that is stopped, limited or overlaps another loses nothing
     Then every chunk has its vector
 
   @S-INT-05
-  Scenario Outline: <command> answers while another process holds the archive's write lock
+  Scenario Outline: <command> answers while another connection holds the archive's write lock
     Given the archive is swept and embedded
-    And another process holds the archive's write lock
+    And another connection holds the archive's write lock
     When I run "<command>"
     Then the exit code is 0
     And standard output contains "<expected>"
@@ -75,19 +79,22 @@ Feature: A run that is stopped, limited or overlaps another loses nothing
       | usage --by day --own         | 2026-                       |
 
   @S-INT-06
-  Scenario: Two sweeps at the same time, each its own process, archive each line once
-    Given the transcript gets a new line about "pelican"
-    When two sweeps run at the same time
+  Scenario: Two sweeps that waited for the same write lock, each its own process, archive each line once
+    Given the archive is swept
+    And the transcript gets a new line about "pelican"
+    When two sweeps start while another connection holds the archive's write lock, and it is let go once both wait
     Then both exit with code 0
     And the archive holds 5 live lines of the transcript
     And the archive holds 0 superseded lines of the transcript
 
   @S-INT-07
-  Scenario: The hook and a sweep at the same time, each its own process, archive each line once
-    Given a transcript to ingest
-    When the hook ingests it while a sweep runs
+  Scenario: The hook and a sweep that waited for the same write lock, each its own process, archive each line once
+    Given the archive is swept
+    And the transcript gets a new line about "pelican"
+    And a transcript to ingest
+    When the hook and a sweep start while another connection holds the archive's write lock, and it is let go once both wait
     Then both exit with code 0
-    And the archive holds 4 live lines of the transcript
+    And the archive holds 5 live lines of the transcript
     And the archive holds 0 superseded lines of the transcript
 
   @S-INT-08
@@ -110,10 +117,10 @@ Feature: A run that is stopped, limited or overlaps another loses nothing
     And 3 items are still waiting for a summary
 
   @S-INT-10
-  Scenario: A sweep and an embed at the same time, each its own process, both finish and archive each line once
+  Scenario: A sweep and an embed that waited for the same write lock, each its own process, both finish and archive each line once
     Given the archive is swept
     And the transcript gets a new line about "pelican"
-    When a sweep and an embed run at the same time
+    When a sweep and an embed start while another connection holds the archive's write lock, and it is let go once both wait
     Then both exit with code 0
     And the archive holds 5 live lines of the transcript
     And the archive holds 0 superseded lines of the transcript

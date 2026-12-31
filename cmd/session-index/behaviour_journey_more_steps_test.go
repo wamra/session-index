@@ -127,6 +127,11 @@ func damagedSteps(sc *godog.ScenarioContext) {
 		}
 		return os.WriteFile(dbPath(), b, 0o644)
 	}
+	sc.Step(`^I note the bytes of the archive file$`, func() error {
+		b, err := os.ReadFile(dbPath())
+		kept = b
+		return err
+	})
 	sc.Step(`^the archive file holds 8 KiB of random bytes$`, func() error {
 		b := make([]byte, 8192)
 		rand.Read(b)

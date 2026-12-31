@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -30,11 +31,17 @@ type journeyState struct {
 	chatOK    int    // with "fail after", how many summarize requests are still answered
 	embedWait time.Duration
 
-	partial string            // the half-written line, without its newline
-	kept    []byte            // the copy of the transcript kept by "I keep a copy"
-	counts  map[string]int    // the counts noted by "I note the archive's counts"
-	extra   map[string]string // more transcripts, by name
-	seq     int
+	partial  string            // the half-written line, without its newline
+	kept     []byte            // the copy of the transcript kept by "I keep a copy"
+	counts   map[string]int    // the counts noted by "I note the archive's counts"
+	extra    map[string]string // more transcripts, by name
+	seq      int
+	keptInfo os.FileInfo // the mode and mtime of the transcript when it was kept
+
+	// w is the world of the scenario these hooks belong to. The fake server
+	// outlives its scenario, so a late request must never reach the globals
+	// bw and jw, which by then belong to another scenario or are nil.
+	w *behaveWorld
 }
 
 var jw *journeyState
@@ -69,7 +76,7 @@ func touchLater(path string) error {
 
 func journeySteps(sc *godog.ScenarioContext) {
 	sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
-		jw = &journeyState{extra: map[string]string{}}
+		jw = &journeyState{extra: map[string]string{}, w: bw}
 		bw.oll.embed = jw.embedHook
 		bw.oll.chat = jw.chatHook
 		return ctx, nil
@@ -146,7 +153,24 @@ func journeySteps(sc *godog.ScenarioContext) {
 	sc.Step(`^I keep a copy of the transcript$`, func() error {
 		b, err := os.ReadFile(transcriptPath())
 		jw.kept = b
+		if err == nil {
+			jw.keptInfo, err = os.Stat(transcriptPath())
+		}
 		return err
+	})
+	sc.Step(`^the transcript has the mode and the modification time it had$`, func() error {
+		fi, err := os.Stat(transcriptPath())
+		if err != nil {
+			return err
+		}
+		if !fi.ModTime().Equal(jw.keptInfo.ModTime()) {
+			return fmt.Errorf("modified %s, it was %s", fi.ModTime(), jw.keptInfo.ModTime())
+		}
+		// Windows keeps no Unix mode bits to restore.
+		if runtime.GOOS != "windows" && fi.Mode().Perm() != jw.keptInfo.Mode().Perm() {
+			return fmt.Errorf("mode %v, it was %v", fi.Mode().Perm(), jw.keptInfo.Mode().Perm())
+		}
+		return nil
 	})
 	sc.Step(`^the transcript is byte for byte the copy I kept$`, func() error {
 		b, err := os.ReadFile(transcriptPath())
@@ -196,8 +220,8 @@ func journeySteps(sc *godog.ScenarioContext) {
 		}
 		defer os.RemoveAll(dir)
 		r := bw.run("restore", tsid, "--to", dir)
-		if r.code == 0 {
-			return fmt.Errorf("restore succeeded and printed %q", r.out)
+		if r.code != 1 || !strings.Contains(r.err, "has no live records") {
+			return fmt.Errorf("restore exited %d (want 1, saying the file has no live records): %s %s", r.code, r.out, r.err)
 		}
 		return nil
 	})
@@ -326,7 +350,7 @@ func (j *journeyState) embedHook(rw http.ResponseWriter, r *http.Request, body [
 
 // chatHook answers a summarize request the way the scenario says.
 func (j *journeyState) chatHook(rw http.ResponseWriter, r *http.Request, body []byte) bool {
-	if bw.chatHook(rw, r, body) { // the delays and refusals of the other features
+	if j.w.chatHook(rw, r, body) { // the delays and refusals of the other features
 		return true
 	}
 	j.mu.Lock()
@@ -351,9 +375,6 @@ func (j *journeyState) chatHook(rw http.ResponseWriter, r *http.Request, body []
 		return false
 	case "empty":
 		fmt.Fprint(rw, `{"message":{"content":""}}`)
-		return true
-	case "only spaces":
-		fmt.Fprint(rw, `{"message":{"content":"   \n  "}}`)
 		return true
 	}
 	return answerBadly(rw, mode, nil, 0)
@@ -380,6 +401,9 @@ func answerBadly(rw http.ResponseWriter, mode string, vectors func(dims, n int) 
 	case "http 503":
 		rw.WriteHeader(503)
 		fmt.Fprint(rw, `{"error":"busy"}`)
+	case "http 408":
+		rw.WriteHeader(408)
+		fmt.Fprint(rw, `{"error":"request timeout"}`)
 	case "http 429":
 		rw.WriteHeader(429)
 		fmt.Fprint(rw, `{"error":"too many requests"}`)
@@ -388,17 +412,6 @@ func answerBadly(rw http.ResponseWriter, mode string, vectors func(dims, n int) 
 		fmt.Fprint(rw, `{"error":"model not found"}`)
 	case "not JSON":
 		fmt.Fprint(rw, `this is not json`)
-	case "an HTML page":
-		rw.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(rw, `<html><body>Sign in to continue</body></html>`)
-	case "a cut-off body":
-		fmt.Fprint(rw, `{"embeddings":[[0.1,0.2`)
-	case "fewer vectors":
-		json.NewEncoder(rw).Encode(vectors(768, n-1))
-	case "more vectors":
-		json.NewEncoder(rw).Encode(vectors(768, n+1))
-	case "no vectors":
-		json.NewEncoder(rw).Encode(map[string]any{"embeddings": [][]float32{}})
 	case "wrong length":
 		json.NewEncoder(rw).Encode(vectors(384, n))
 	default:

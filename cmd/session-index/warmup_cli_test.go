@@ -63,8 +63,9 @@ func newWarmOllama(t *testing.T) *warmOllama {
 			w.calls = append(w.calls, "embed")
 			if hook := w.embed; hook != nil {
 				w.mu.Unlock()
-				handled := hook(rw, r, body)
-				w.mu.Lock()
+				// Locked again on the way out even when the hook panics, so the
+				// deferred Unlock of the handler never unlocks an unlocked mutex.
+				handled := func() bool { defer w.mu.Lock(); return hook(rw, r, body) }()
 				if handled {
 					return
 				}
@@ -98,8 +99,9 @@ func newWarmOllama(t *testing.T) *warmOllama {
 			w.calls = append(w.calls, "chat")
 			if hook := w.chat; hook != nil {
 				w.mu.Unlock()
-				handled := hook(rw, r, body)
-				w.mu.Lock()
+				// Locked again on the way out even when the hook panics, so the
+				// deferred Unlock of the handler never unlocks an unlocked mutex.
+				handled := func() bool { defer w.mu.Lock(); return hook(rw, r, body) }()
 				if handled {
 					return
 				}

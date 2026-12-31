@@ -9,6 +9,7 @@ import (
 )
 
 func modelServerSteps(sc *godog.ScenarioContext) {
+	searchSteps(sc)
 	setEmbed := func(mode string, ok int) {
 		jw.mu.Lock()
 		jw.embedMode, jw.embedOK = mode, ok
@@ -63,6 +64,7 @@ func modelServerSteps(sc *godog.ScenarioContext) {
 		}
 		return err
 	})
+	sc.Step(`^the search says "([^"]+)"$`, func(s string) error { return bw.last.stderrHas(s) })
 	sc.Step(`^embed\.last does not say "([^"]+)"$`, func(s string) error {
 		if _, what, ok := lastEmbedComplaint(dbPath()); ok && strings.Contains(what, s) {
 			return fmt.Errorf("embed.last says %q", what)
@@ -78,6 +80,32 @@ func modelServerSteps(sc *godog.ScenarioContext) {
 		}
 		if doc.Route != want {
 			return fmt.Errorf("route %q, want %q\nstdout: %s\nstderr: %s", doc.Route, want, bw.last.out, bw.last.err)
+		}
+		return nil
+	})
+}
+
+// searchSteps run a search of a given mode and look for the session in it.
+func searchSteps(sc *godog.ScenarioContext) {
+	sc.Step(`^an? (fts|vector|hybrid) search for "([^"]+)" (finds the session|finds nothing)$`, func(mode, q, what string) error {
+		r := bw.run("search", q, "--mode", mode, "--json")
+		if r.code != 0 {
+			return fmt.Errorf("search exited %d: %s", r.code, r.err)
+		}
+		var doc struct {
+			Hits []struct {
+				SessionID string `json:"session_id"`
+			} `json:"hits"`
+		}
+		if err := json.Unmarshal([]byte(r.out), &doc); err != nil {
+			return fmt.Errorf("search printed no JSON (%v): %s", err, r.out)
+		}
+		found := false
+		for _, h := range doc.Hits {
+			found = found || h.SessionID == tsid
+		}
+		if found != (what == "finds the session") {
+			return fmt.Errorf("the %s search for %q found the session: %v, want %s: %s", mode, q, found, what, r.out)
 		}
 		return nil
 	})

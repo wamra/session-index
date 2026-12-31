@@ -1,29 +1,28 @@
 Feature: An archive that another version changed
   An archive records each one-time upgrade it has had (README "Upgrading to
-  2.2"): an archive several releases behind gets the missing ones in order and
-  keeps its rows. A breaking upgrade from a newer version stops this binary from
-  writing; it still reads, and a hook never fails the session (README "Safe to
-  leave on"). An upgrade from a newer version that is not breaking stops
-  nothing.
+  2.2"): an archive several releases behind gets the missing ones and keeps its
+  rows; a release without one runs nothing. A breaking upgrade from a newer
+  version stops this binary from writing; it still reads, and a hook never
+  fails the session (README "Safe to leave on"). An upgrade from a newer
+  version that is not breaking stops nothing.
 
   @S-UPG-01
   Scenario Outline: On an archive a newer version changed in a breaking way, <command> <outcome>
-    Given the archive is swept
+    Given <setup>
     And the transcript gets a new line about "pelican"
     And the archive records a breaking migration from a newer version
-    And I note the archive's counts
     When I run "<command>"
     Then the exit code is <code>
     And <effect>
-    And a full-text search for "pelican" finds 0 sessions
 
     Examples:
-      | command                     | outcome                          | code | effect                                       |
-      | embed                       | refuses to embed                 | 1    | every chunk is still waiting for its vector  |
-      | summarize                   | refuses to summarize             | 1    | the summaries table holds 0 ok rows          |
-      | rebuild-derived             | refuses to drop and rebuild      | 1    | the archive's lines are the ones I noted     |
-      | search zebrafish --mode fts | still reads                      | 0    | standard output contains "zebrafish"         |
-      | status --json               | still reads                      | 0    | standard output contains "indexes"           |
+      | command                     | outcome              | setup                             | code | effect                                           |
+      | sweep                       | refuses to archive   | the archive is swept              | 1    | a full-text search for "pelican" finds 0 sessions |
+      | embed                       | refuses to embed     | the archive is swept              | 1    | every chunk is still waiting for its vector      |
+      | summarize                   | refuses to summarize | the archive is swept and embedded | 1    | the summaries table holds 0 ok rows              |
+      | rebuild-derived             | refuses to rebuild   | the archive is swept and embedded | 1    | every chunk has its vector                       |
+      | search zebrafish --mode fts | still reads          | the archive is swept              | 0    | standard output contains "zebrafish"             |
+      | status --json               | still reads          | the archive is swept              | 0    | standard output contains "indexes"               |
 
   @S-UPG-02
   Scenario: The hook on an archive a newer version changed in a breaking way exits 0 and archives nothing
@@ -45,7 +44,7 @@ Feature: An archive that another version changed
     And a full-text search for "pelican" finds 1 session
 
   @S-UPG-04
-  Scenario: An archive that missed every upgrade gets each of them once and keeps its rows
+  Scenario: An archive whose record lost every upgrade but the first gets each recorded once, keeps its rows, and the next sweep records none again
     Given the archive is swept and embedded
     And I note the archive's counts
     And the archive has forgotten every upgrade but the first
@@ -54,8 +53,10 @@ Feature: An archive that another version changed
     And every upgrade is recorded once
     And the archive's counts are the ones I noted
     And a full-text search for "zebrafish" finds 1 session
+    And I note when each upgrade was recorded
     When I run "sweep"
     Then every upgrade is recorded once
+    And no upgrade was recorded again
 
   @S-UPG-05
   Scenario: The hook beside an interrupted encrypt run exits 0 and archives nothing

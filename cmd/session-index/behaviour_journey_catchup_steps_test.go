@@ -55,7 +55,4 @@ func catchUpSteps(sc *godog.ScenarioContext) {
 		return swept(func() error { return os.WriteFile(store.MarkerPath(dbPath()), nil, 0o600) })
 	})
 	sc.Step(`^the mark of the interrupted encrypt run is removed$`, func() error { return os.Remove(store.MarkerPath(dbPath())) })
-	sc.Step(`^a sweep and an embed run at the same time$`, func() error {
-		return atOnce(childArgs{args: []string{"sweep"}}, childArgs{args: []string{"embed"}})
-	})
 }

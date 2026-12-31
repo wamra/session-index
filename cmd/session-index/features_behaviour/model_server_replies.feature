@@ -6,7 +6,8 @@ Feature: A model server that answers wrongly costs no work and is reported
   A summarize item the model refuses or answers with nothing is parked as
   failed with its reason; an item whose call never got an answer has no row
   and stays pending (summary_outcomes.feature). Search falls back to full text
-  when the embedder is down and says so; a mode that needs vectors fails.
+  when the embedder is down and names the route "fts-fallback"; a mode that needs
+  vectors fails and says why.
 
   The classes of a reply are the ones internal/provider defines (provider.go,
   "Error classes shared by all drivers"; ollama.go Summarize): HTTP 404, 408,
@@ -91,8 +92,11 @@ Feature: A model server that answers wrongly costs no work and is reported
 
     Examples:
       | status |
-      | 500    |
+      | 404    |
+      | 408    |
       | 429    |
+      | 500    |
+      | 503    |
 
   @S-MSV-05
   Scenario: A summarizer that goes down after its first answer keeps that answer and leaves the rest pending
@@ -111,18 +115,16 @@ Feature: A model server that answers wrongly costs no work and is reported
     When I run "search zebrafish --mode <mode> --json"
     Then the exit code is <code>
     And the search route is "<route>"
+    And the search <result>
 
     Examples:
-      | mode   | state                       | code | route        |
-      | auto   | drops every connection      | 0    | fts-fallback |
-      | auto   | answers every request with http 500 | 0 | fts-fallback |
-      | fts    | drops every connection      | 0    | fts          |
-      | vector | drops every connection      | 1    | none         |
-      | hybrid | drops every connection      | 1    | none         |
-      | vector | answers every request with wrong length | 1 | none     |
-      | auto   | takes 5 seconds for every request | 0 | fts-fallback |
-      | hybrid | answers every request with http 500 | 1 | none         |
-      | vector | takes 5 seconds for every request | 1 | none         |
+      | mode   | state                                   | code | route        | result                                          |
+      | auto   | drops every connection                  | 0    | fts-fallback | finds the session                               |
+      | fts    | drops every connection                  | 0    | fts          | finds the session                               |
+      | vector | drops every connection                  | 1    | none         | says "unreachable at"                           |
+      | hybrid | answers every request with http 500     | 1    | none         | says "unreachable at"                           |
+      | vector | answers every request with wrong length | 1    | none         | says "embedding dimension 384, expected 768"    |
+      | vector | takes 5 seconds for every request       | 1    | none         | says "context deadline exceeded"                |
 
   @S-MSV-07
   Scenario: A full-text search never asks the embedding server

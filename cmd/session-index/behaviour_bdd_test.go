@@ -160,9 +160,6 @@ func behaviourSteps(sc *godog.ScenarioContext) {
 		}
 		counts, _ := ix["counts"].(map[string]any)
 		got, ok := counts[key].(float64)
-		if !ok && want == 0 {
-			return nil
-		}
 		if !ok || int(got) != want {
 			return fmt.Errorf("counts[%s] = %v, want %d (%v)", key, counts[key], want, counts)
 		}

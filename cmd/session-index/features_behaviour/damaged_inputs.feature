@@ -71,6 +71,7 @@ Feature: Damaged or missing inputs never cost what was already archived
     And the archive file is cut to half its size
     When I run "doctor"
     Then the exit code is 1
+    And standard error contains "database disk image is malformed"
 
   @S-DMG-06
   Scenario: A transcript that cannot be read does not stop the others from being archived
@@ -91,6 +92,15 @@ Feature: Damaged or missing inputs never cost what was already archived
     Then the exit code is 0
     And a full-text search for "zebrafish" finds 1 session
     And the transcript of the session is not waiting to be tried again
+
+  @S-DMG-10
+  Scenario: A transcript inside its wait to be tried again is left alone, even once it can be read
+    Given the transcript of the session cannot be read
+    And I run "sweep"
+    And the transcript of the session can be read again
+    When I run "sweep"
+    Then a full-text search for "zebrafish" finds 0 sessions
+    And the transcript of the session is waiting to be tried again
 
   @S-DMG-08
   @gap

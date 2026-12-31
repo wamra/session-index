@@ -93,11 +93,12 @@ func stageSteps(sc *godog.ScenarioContext) {
 		bw.oll.set("nomic-embed-text:latest", true, true)
 		return checkExit(bw.run("config", "set", "embed.model=nomic-embed-text:latest"), 0)
 	})
-	sc.Step(`^an archive whose last transcript came four days ago$`, func() error {
+	sc.Step(`^an archive whose last transcript came (two|four) days ago$`, func(days string) error {
 		if err := sweepStep(false); err != nil {
 			return err
 		}
-		return bw.exec(`UPDATE files SET last_seen=?`, time.Now().Add(-96*time.Hour).UTC().Format(time.RFC3339))
+		ago := map[string]time.Duration{"two": 48 * time.Hour, "four": 96 * time.Hour}[days]
+		return bw.exec(`UPDATE files SET last_seen=?`, time.Now().Add(-ago).UTC().Format(time.RFC3339))
 	})
 	sc.Step(`^a new transcript line is archived$`, func() error {
 		if err := appendTo(transcriptPath(), wordLine(tsid, "pelican")+"\n"); err != nil {
@@ -119,6 +120,25 @@ func stageSteps(sc *godog.ScenarioContext) {
 }
 
 func upgradeSteps(sc *godog.ScenarioContext) {
+	var applied string
+	appliedAt := func() (string, error) {
+		db, done, err := bw.readDB()
+		if err != nil {
+			return "", err
+		}
+		defer done()
+		var s string
+		err = db.QueryRow(`SELECT group_concat(id || '=' || applied_at, ',') FROM (SELECT id, applied_at FROM migrations ORDER BY id)`).Scan(&s)
+		return s, err
+	}
+	sc.Step(`^I note when each upgrade was recorded$`, func() (err error) { applied, err = appliedAt(); return err })
+	sc.Step(`^no upgrade was recorded again$`, func() error {
+		now, err := appliedAt()
+		if err == nil && now != applied {
+			err = fmt.Errorf("the upgrades are recorded as %s, they were %s", now, applied)
+		}
+		return err
+	})
 	sc.Step(`^the archive records a migration from a newer version that is not breaking$`, func() error {
 		return bw.exec(`INSERT INTO migrations(id,name,breaking,applied_at) VALUES(9003,'later, not breaking',0,'x')`)
 	})

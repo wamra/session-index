@@ -8,9 +8,11 @@ Feature: Work on a locked archive waits for the key and is done after unlock
   Scenario Outline: <command> on a locked archive, then after unlock
     Given <setup>
     And the archive is encrypted and its key is locked
+    And I note the bytes of the archive file
     When I run "<command>"
     Then the exit code is 1
     And standard error contains "session-index unlock"
+    And the archive file is byte for byte as it was
     When I unlock the archive
     And I run "<command>"
     Then the exit code is 0

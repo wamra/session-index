@@ -1,10 +1,13 @@
 Feature: Each thing status asks for goes away once its command has run
   `status` prints what needs attention, each with the command that fixes it
-  (README "Status for dashboards"). Running that command, once its cause is
-  gone, takes the item off the list.
+  (README "Status for dashboards"). Once its cause is gone the item is off the
+  list: for most items the cause goes by running that command; "doctor" only
+  helps to find why nothing was archived, and the item goes once a transcript
+  line is archived again. Nothing archived for over three days is the
+  threshold (72 hours), so two quiet days ask for nothing.
 
   @S-ATT-01
-  Scenario Outline: <cause> asks for "<command>" until it has run
+  Scenario Outline: <cause> is listed with "<command>" and is gone once <fix>
     Given <setup>
     When I run "status --json"
     Then an attention item says "<text>" and suggests "session-index <command>"
@@ -41,3 +44,9 @@ Feature: Each thing status asks for goes away once its command has run
     And I run "embed"
     When I run "status --json"
     Then the only attention item says "The archive is not encrypted."
+
+  @S-ATT-04
+  Scenario: An archive whose last transcript came two days ago asks for nothing about the hooks
+    Given an archive whose last transcript came two days ago
+    When I run "status --json"
+    Then no attention item mentions "Nothing has been archived"
