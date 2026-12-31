@@ -197,5 +197,3 @@ func notWindowsOrRoot() error {
 	return nil
 }
 
-func upgradeSteps(sc *godog.ScenarioContext)     {}
-func stageSteps(sc *godog.ScenarioContext)       {}
