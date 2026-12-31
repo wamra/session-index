@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -192,7 +193,7 @@ func TestToolUseBlockValues(t *testing.T) {
 		`"index_calls":{"calls":1,"result_b_mean":50,"reads_after_mean":2,"read_b_after_mean":600,"turns_after_mean":7,"price_in_usd_per_mtok":5,"price_cache_read_usd_per_mtok":0.5},` +
 		// t3 is the one lookup: session-index search, 50 B, baseline 2298 + 3513 over 2 calls.
 		`"history":{"rule":1,"params":{"grep_bytes":2298,"read_cap":3513,"read_files":1},"skipped_test_builds":0,"rows":[` +
-		`{"hour":"2026-01-01T00","plugin":"session-index","op":"search","calls":1,"zero":0,"out_b":50,"base_b":5811,"base_c":2}]}}`
+		`{"hour":"2026-01-01T00","plugin":"session-index","op":"search","calls":1,"zero":0,"out_b":50,"base_b":5811,"base_c":2}]},"hunt":{"n":3,"mean_bytes":376.67,"mean_calls":2}}`
 	if string(got) != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
@@ -256,5 +257,66 @@ func TestReadsAfter(t *testing.T) {
 		if n != c.n || b != c.bytes {
 			t.Errorf("case %d: got %d reads %d bytes, want %d, %d", i, n, b, c.n, c.bytes)
 		}
+	}
+}
+
+// A hunt is a run of grep, read and find calls of one transcript file with a
+// search in it. In order in the main file (result bytes):
+//
+//	Grep 100, Read 300             hunt (2 calls, 400), ended by an Edit
+//	Read 5                         no hunt: reads only
+//	session-index search           ends the run
+//	Glob 10, test build, Read 20   hunt (2 calls, 30): the test build is passed over
+//
+// The subagent file of the same session, at the same times, has Grep 1000,
+// Read 2000: a hunt of its own (2 calls, 3000).
+func TestToolUseHunt(t *testing.T) {
+	st, root := setup(t)
+	ctx := context.Background()
+	use := func(n int, id, name, input string, res int) string {
+		return tcCall(sid, n, "msg_"+id, tcUse(id, name, input)) + tcResult(sid, n+1, id, res)
+	}
+	main := use(1, "a1", "Grep", `{}`, 100) + use(3, "a2", "Read", `{}`, 300) + use(5, "a3", "Edit", `{}`, 1) +
+		use(7, "a4", "Read", `{}`, 5) + use(9, "a5", "Bash", `{"command":"session-index search x"}`, 40) +
+		use(11, "a6", "Glob", `{}`, 10) + use(13, "a7", "Bash", `{"command":"./session-index search x"}`, 9000) +
+		use(15, "a8", "Read", `{}`, 20)
+	writeSession(t, root, sid, main, false)
+	sub := filepath.Join(strings.TrimSuffix(mainPath(root), ".jsonl"), "subagents", "agent-a1.jsonl")
+	write(t, sub, use(2, "s1", "Grep", `{}`, 1000)+use(4, "s2", "Read", `{}`, 2000), false)
+	sweep(t, st, root)
+	if _, err := EnrichToolCalls(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, st, `SELECT count(DISTINCT r.file_id) FROM tool_calls c JOIN records r ON r.id=c.record_id WHERE c.session_id=?`, sid); n != 2 {
+		t.Fatalf("setup: the calls come from %d files", n)
+	}
+	got, _ := json.Marshal(ReadToolUse(ctx, st.DB()).Hunt)
+	if want := `{"n":3,"mean_bytes":1143.33,"mean_calls":2}`; string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+
+	// A block cached by the version before is computed again without new records.
+	db := st.DB()
+	var top string
+	db.QueryRow(`SELECT max(id) FROM records`).Scan(&top)
+	db.Exec(`DELETE FROM meta WHERE key LIKE 'tool_use_through%'`)
+	db.Exec(`UPDATE meta SET value='{"since":"x"}' WHERE key='tool_use_v1'`)
+	db.Exec(`INSERT INTO meta(key,value) VALUES('tool_use_through_v2',?)`, top)
+	if _, err := EnrichToolCalls(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	if h := ReadToolUse(ctx, db).Hunt; h == nil || h.N != 3 {
+		t.Fatalf("not refreshed: %+v", h)
+	}
+}
+
+func TestToolUseHuntOmittedWithoutHunts(t *testing.T) {
+	st, root := setup(t)
+	ctx := context.Background()
+	writeSession(t, root, sid, tcCall(sid, 1, "msg_1", tcUse("t1", "Read", `{}`))+tcResult(sid, 2, "t1", 5), false)
+	sweep(t, st, root)
+	EnrichToolCalls(ctx, st)
+	if raw, _ := json.Marshal(ReadToolUse(ctx, st.DB())); strings.Contains(string(raw), `"hunt"`) {
+		t.Fatalf("hunt key present: %s", raw)
 	}
 }

@@ -125,16 +125,18 @@ func historyBaseline(op string) (bytes, calls int64) {
 }
 
 // computeHistory reads the calls of class index that have a result and opens
-// only their records. It returns nil when no call is left to report.
-func computeHistory(ctx context.Context, db *sql.DB) (*ToolUseHistory, error) {
-	rows, err := db.QueryContext(ctx, `SELECT c.name, c.ts, c.result_bytes, c.idx, r.raw
+// only their records. The history is nil when no call is left to report; the
+// map holds the calls of test builds it left out.
+func computeHistory(ctx context.Context, db *sql.DB) (*ToolUseHistory, map[callID]bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT c.name, c.ts, c.result_bytes, c.idx, c.record_id, r.raw
 		FROM tool_calls c JOIN records r ON r.id = c.record_id
 		WHERE c.class = ? AND c.result_bytes IS NOT NULL AND c.ts IS NOT NULL AND length(c.ts) >= 13
 		ORDER BY c.record_id, c.idx`, ClassIndex)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
+	testBuilds := map[callID]bool{}
 	type key struct{ hour, plugin, op string }
 	agg := map[key]*ToolUseHistoryRow{}
 	var skipped int64
@@ -142,9 +144,10 @@ func computeHistory(ctx context.Context, db *sql.DB) (*ToolUseHistory, error) {
 		var name, ts string
 		var res int64
 		var idx int
+		var record int64
 		var raw []byte
-		if err := rows.Scan(&name, &ts, &res, &idx, &raw); err != nil {
-			return nil, err
+		if err := rows.Scan(&name, &ts, &res, &idx, &record, &raw); err != nil {
+			return nil, nil, err
 		}
 		var input []byte
 		if name == "Bash" {
@@ -164,6 +167,7 @@ func computeHistory(ctx context.Context, db *sql.DB) (*ToolUseHistory, error) {
 		}
 		if call.TestBuild {
 			skipped++
+			testBuilds[callID{record, idx}] = true
 			continue
 		}
 		k := key{ts[:13], call.Plugin, call.Op}
@@ -179,10 +183,10 @@ func computeHistory(ctx context.Context, db *sql.DB) (*ToolUseHistory, error) {
 		r.BaseC += bc
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(agg) == 0 {
-		return nil, nil
+		return nil, testBuilds, nil
 	}
 	h := &ToolUseHistory{
 		Rule:              metrics.RuleVersion,
@@ -203,5 +207,5 @@ func computeHistory(ctx context.Context, db *sql.DB) (*ToolUseHistory, error) {
 		}
 		return a.Op < b.Op
 	})
-	return h, nil
+	return h, testBuilds, nil
 }

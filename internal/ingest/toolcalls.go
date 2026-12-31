@@ -21,10 +21,11 @@ const toolCallsKey = "tool_calls_through_v1"
 // id of the newest record it was computed from.
 const (
 	toolUseKey        = "tool_use_v1"
-	toolUseThroughKey = "tool_use_through_v2"
-	// toolUseThroughOld is the marker of the block before it held history.
-	// A block with only this marker is computed again once, without new records.
-	toolUseThroughOld = "tool_use_through_v1"
+	toolUseThroughKey = "tool_use_through_v3"
+	// The markers of the block before it held history (v1) and hunts (v2). A
+	// block with only one of these is computed again once, without new records.
+	toolUseThroughV1 = "tool_use_through_v1"
+	toolUseThroughV2 = "tool_use_through_v2"
 )
 
 // afterWindow is how many calls after a call the look for reads goes.
@@ -188,6 +189,20 @@ type ToolUseBlock struct {
 	// History is the lookups of the indexes in the archive, with the savings
 	// baseline applied; left out when there are none.
 	History *ToolUseHistory `json:"history,omitempty"`
+	// Hunt is what looking something up without an index took; left out when
+	// the archive has no hunt.
+	Hunt *ToolUseHunt `json:"hunt,omitempty"`
+}
+
+// ToolUseHunt is the mean size of a hunt: a run of consecutive grep, read and
+// find calls in one transcript file (so a subagent's calls are not mixed into
+// its session's) that holds at least one grep or find. Any other call ends the
+// run. Calls without a result and calls of test builds of the indexes are
+// passed over, as if they were not there.
+type ToolUseHunt struct {
+	N         int64   `json:"n"`
+	MeanBytes float64 `json:"mean_bytes"` // result bytes of one hunt
+	MeanCalls float64 `json:"mean_calls"`
 }
 
 // ToolUseRow is one day and class of tool calls.
@@ -260,7 +275,7 @@ func RefreshToolUse(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if block == nil {
-		_, err := db.ExecContext(ctx, `DELETE FROM meta WHERE key IN (?,?,?)`, toolUseKey, toolUseThroughKey, toolUseThroughOld)
+		_, err := db.ExecContext(ctx, `DELETE FROM meta WHERE key IN (?,?,?,?)`, toolUseKey, toolUseThroughKey, toolUseThroughV1, toolUseThroughV2)
 		return err
 	}
 	b, err := json.Marshal(block)
@@ -278,14 +293,66 @@ func RefreshToolUse(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)`, toolUseThroughKey, strconv.FormatInt(top, 10)); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, toolUseThroughOld); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key IN (?,?)`, toolUseThroughV1, toolUseThroughV2); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
+// callID is one tool call: the record that made it and its place in it.
+type callID struct {
+	recordID int64
+	idx      int
+}
+
+// huntSums adds up hunts.
+type huntSums struct {
+	n, calls, bytes int64
+}
+
+// add counts the hunts of one session's calls, given in order. skip holds the
+// calls to pass over.
+func (h *huntSums) add(calls []seqCall, skip map[callID]bool) {
+	type run struct {
+		calls, bytes int64
+		searched     bool
+	}
+	open := map[int64]run{} // by transcript file
+	end := func(file int64) {
+		if r := open[file]; r.searched {
+			h.n++
+			h.calls += r.calls
+			h.bytes += r.bytes
+		}
+		delete(open, file)
+	}
+	for _, c := range calls {
+		if skip[c.id] {
+			continue
+		}
+		switch c.class {
+		case ClassGrep, ClassRead, ClassFind:
+			if !c.hasResult {
+				continue
+			}
+			r := open[c.fileID]
+			r.calls++
+			r.bytes += c.resultBytes
+			r.searched = r.searched || c.class != ClassRead
+			open[c.fileID] = r
+		default:
+			end(c.fileID)
+		}
+	}
+	for file := range open {
+		end(file)
+	}
+}
+
 // seqCall is one call in the order of its session.
 type seqCall struct {
+	id          callID
+	fileID      int64
 	recordID    int64
 	ts          string
 	class       string
@@ -341,9 +408,16 @@ func computeToolUse(ctx context.Context, db *sql.DB) (*ToolUseBlock, error) {
 		return nil, err
 	}
 
+	// The history comes first: it says which calls are of test builds.
+	history, testBuilds, err := computeHistory(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+
 	// Every call in the order of its session; a session's calls are held in
-	// memory one session at a time.
-	seq, err := db.QueryContext(ctx, `SELECT session_id, record_id, ts, class, result_bytes FROM tool_calls ORDER BY session_id, ts, record_id, idx`)
+	// memory one session at a time. The record gives the transcript file.
+	seq, err := db.QueryContext(ctx, `SELECT c.session_id, c.record_id, c.idx, COALESCE(r.file_id,0), c.ts, c.class, c.result_bytes
+		FROM tool_calls c LEFT JOIN records r ON r.id = c.record_id ORDER BY c.session_id, c.ts, c.record_id, c.idx`)
 	if err != nil {
 		return nil, err
 	}
@@ -361,8 +435,10 @@ func computeToolUse(ctx context.Context, db *sql.DB) (*ToolUseBlock, error) {
 		cur                     string
 		calls                   []seqCall
 		total                   int64
+		hunts                   huntSums
 	)
 	flush := func() {
+		hunts.add(calls, testBuilds)
 		for i, c := range calls {
 			switch c.class {
 			case ClassGrep:
@@ -389,9 +465,10 @@ func computeToolUse(ctx context.Context, db *sql.DB) (*ToolUseBlock, error) {
 		var c seqCall
 		var res sql.NullInt64
 		var ts sql.NullString
-		if err := seq.Scan(&s, &c.recordID, &ts, &c.class, &res); err != nil {
+		if err := seq.Scan(&s, &c.recordID, &c.id.idx, &c.fileID, &ts, &c.class, &res); err != nil {
 			return nil, err
 		}
+		c.id.recordID = c.recordID
 		c.ts, c.resultBytes, c.hasResult = ts.String, res.Int64, res.Valid
 		if total > 0 && s != cur {
 			flush()
@@ -446,8 +523,9 @@ func computeToolUse(ctx context.Context, db *sql.DB) (*ToolUseBlock, error) {
 		out.PriceIn, out.PriceCacheRead = &in, &read
 	}
 	b.IndexCalls = out
-	if b.History, err = computeHistory(ctx, db); err != nil {
-		return nil, err
+	b.History = history
+	if hunts.n > 0 {
+		b.Hunt = &ToolUseHunt{N: hunts.n, MeanBytes: mean(float64(hunts.bytes), hunts.n), MeanCalls: mean(float64(hunts.calls), hunts.n)}
 	}
 	return b, nil
 }
