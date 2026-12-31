@@ -114,3 +114,41 @@ Feature: A transcript that changes between two runs is archived as it is now
     And the transcript has its last line changed and gets a new line about "pelican"
     When I sweep the archive again
     Then the session restores byte for byte as the complete lines of its transcript
+
+  @S-LIF-11
+  Scenario Outline: The changed files of a transcript that <change> are listed as it is now
+    Given the archive is swept
+    And the transcript <change>
+    When I sweep the archive again
+    And I run "files .go --json"
+    Then the exit code is 0
+    And the files listed are "<files>"
+
+    Examples:
+      | change                                     | files                    |
+      | is left as it is                           | /src/main.go             |
+      | gets an edit of "/src/other.go"            | /src/main.go,/src/other.go |
+      | is rewritten with one line about "pelican" |                          |
+
+  @S-LIF-12
+  Scenario: The summaries of lines a rewrite replaced are no longer searched
+    Given the archive is summarized and embedded again
+    And the transcript is rewritten with one line about "pelican"
+    When I sweep the archive again
+    Then no chunk of a superseded line is left
+
+  @S-LIF-13
+  Scenario: A restore into a folder that already holds the transcript writes nothing
+    Given the archive is swept
+    And a restore folder that already holds the session's transcript
+    When I restore the session into that folder
+    Then the exit code is 1
+    And the restore folder holds only that transcript
+
+  @S-LIF-14
+  Scenario: A session with a subagent restores both transcripts byte for byte
+    Given the session has a subagent transcript
+    And the archive is swept
+    When I restore the session into a new folder
+    Then the exit code is 0
+    And the main and the subagent transcript are restored byte for byte
