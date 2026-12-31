@@ -17,4 +17,5 @@ var Gaps = map[string]string{
 	"S-LIF-10": "known defect: after a rewrite the new live lines are numbered from MAX(line_no)+1 over the superseded rows, whose line_no is negative (ingest.go:260), so they start at 0 or below and restore refuses the session with \"line_no gap: expected 1, found 0\" (restore.go:306)",
 	"S-DMG-08": "known defect: OpenReadOnly (store.go:168-195) opens the WAL archive with mode=ro only, and SQLite must create the -shm file beside a WAL database, so in a folder it cannot write every read command fails with \"attempt to write a readonly database\"",
 	"S-MSV-08": "known defect: an embed run whose server answered with an HTTP error is reported as \"ollama unreachable at ...\" and the status is dropped (common.go:589-590 prints no error detail for provider.ErrDown), while summarize keeps it (cmd_summarize.go:221)",
+	"S-INT-04": "known defect: embed --max is enforced by a goroutine that polls the pending count every 50 ms (cmd_embed.go:49-62), so against a fast server --max 1 --batch 1 embeds every pending chunk; the comment at cmd_embed.go:42 says the overshoot is bounded to one batch",
 }

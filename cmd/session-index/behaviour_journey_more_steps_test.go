@@ -197,6 +197,5 @@ func notWindowsOrRoot() error {
 	return nil
 }
 
-func concurrencySteps(sc *godog.ScenarioContext) {}
 func upgradeSteps(sc *godog.ScenarioContext)     {}
 func stageSteps(sc *godog.ScenarioContext)       {}
