@@ -25,7 +25,9 @@ type warmOllama struct {
 	loadDelay time.Duration
 	// chat, when set, may answer a chat request that carries messages: it
 	// returns true once it has written the reply. It runs without the lock held.
-	chat  func(rw http.ResponseWriter, r *http.Request, body []byte) bool
+	chat func(rw http.ResponseWriter, r *http.Request, body []byte) bool
+	// embed, when set, may answer an embed request the same way.
+	embed func(rw http.ResponseWriter, r *http.Request, body []byte) bool
 	calls []string // "tags", "ps", "warm", "chat", "embed"
 }
 
@@ -59,6 +61,14 @@ func newWarmOllama(t *testing.T) *warmOllama {
 			fmt.Fprint(rw, list(w.loaded))
 		case "/api/embed":
 			w.calls = append(w.calls, "embed")
+			if hook := w.embed; hook != nil {
+				w.mu.Unlock()
+				handled := hook(rw, r, body)
+				w.mu.Lock()
+				if handled {
+					return
+				}
+			}
 			var req struct {
 				Input []string `json:"input"`
 			}

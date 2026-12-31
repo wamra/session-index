@@ -623,6 +623,8 @@ func behaviourSteps(sc *godog.ScenarioContext) {
 		}
 		return err
 	})
+
+	journeySteps(sc) // behaviour_journey_steps_test.go
 }
 
 // unq lets a feature write an escaped quote in a step.
