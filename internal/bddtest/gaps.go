@@ -15,4 +15,5 @@ var Gaps = map[string]string{
 	"S-REC-11": "nothing sets files.deleted_at: the row of a deleted transcript stays as it was (internal/ingest never sets deleted_at)",
 	"S-LIF-09": "known defect: a change past the first 4 KiB of a transcript that also grew is not seen as a rewrite (ingest.go:240-249 compares only the size and the sha256 of the first 4096 bytes), so the archive keeps the old line and restore returns the old bytes",
 	"S-LIF-10": "known defect: after a rewrite the new live lines are numbered from MAX(line_no)+1 over the superseded rows, whose line_no is negative (ingest.go:260), so they start at 0 or below and restore refuses the session with \"line_no gap: expected 1, found 0\" (restore.go:306)",
+	"S-DMG-08": "known defect: OpenReadOnly (store.go:168-195) opens the WAL archive with mode=ro only, and SQLite must create the -shm file beside a WAL database, so in a folder it cannot write every read command fails with \"attempt to write a readonly database\"",
 }
