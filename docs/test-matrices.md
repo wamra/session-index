@@ -32,6 +32,29 @@ table tests of a package.
 
 Gherkin steps: `cmd/session-index/cli_bdd_test.go` (features in `cmd/session-index/features_cli/`), next to the existing suites in `cmd/session-index/durability_bdd_test.go` and `internal/store/durability_bdd_test.go`.
 
+Behaviour scenarios (`cmd/session-index/features_behaviour/`, run by `TestBehaviourScenarios`): each scenario carries one id `@S-<AREA>-<nn>`, and one that describes behaviour the product does not have yet, or a known defect, also carries `@gap` with its reason in `internal/bddtest/gaps.go`; a gap is skipped unless `BDD_RUN_GAPS=1`. The steps are in `cmd/session-index/behaviour_bdd_test.go` (summary outcomes, time limits, model readiness, follow-up work, run records) and in the journey step files next to it:
+
+- `behaviour_journey_steps_test.go`: a transcript that changes between runs (appended, half-written, rewritten, emptied, deleted), byte-for-byte restore, full-text hit counts, archive counts; the fake model server's reply modes (`embedHook`, `chatHook`, `answerBadly`)
+- `behaviour_journey_restore_steps_test.go`: changed files listed by `files`, restore into a taken folder, a session with a subagent transcript
+- `behaviour_journey_more_steps_test.go`: damaged transcript lines, hook input of the wrong shape, an archive file that is not a database, files and folders that cannot be read or written
+- `behaviour_journey_server_steps_test.go`: an embedding server or summarizer that answers with an error, garbage, the wrong vectors or goes down after a number of answers; the search route
+- `behaviour_journey_concurrency_steps_test.go`: a command run as its own process and stopped by SIGINT or SIGTERM, two runs at the same time
+- `behaviour_journey_stage_steps_test.go`: the pipeline stages, what status asks for and the command that clears it, archives a newer or older version changed
+- `behaviour_journey_catchup_steps_test.go`: catch-up outcomes, an interrupted encrypt run
+
+| Feature file | Area | Scenarios | Known-defect gaps |
+|---|---|---|---|
+| `transcript_lifecycle.feature` | LIF | 19 | 3 |
+| `damaged_inputs.feature` | DMG | 19 | 3 |
+| `model_server_replies.feature` | MSV | 24 | 3 |
+| `interrupted_and_concurrent.feature` | INT | 16 | 1 |
+| `pipeline_stages.feature` | STG | 14 | 1 |
+| `status_attention.feature` | ATT | 9 | 2 |
+| `archive_from_another_version.feature` | UPG | 9 | 0 |
+| `catch_up_outcomes.feature` | CUP | 5 | 2 |
+
+The count is of scenarios as they run: one per Examples row of an outline.
+
 ## Matrices
 
 ### usage aggregate
