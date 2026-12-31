@@ -22,12 +22,17 @@ Feature: Each thing status asks for goes away once its command has run
 
   @S-ATT-03
   @gap
-  Scenario: A locked key asks for "unlock" until it has run
-    Given an encrypted archive whose key is locked
+  Scenario Outline: <cause> asks for "<command>" although the archive cannot be opened
+    Given <setup>
     When I run "status --json"
-    Then an attention item says "The archive key is locked on this machine." and suggests "session-index unlock"
-    When I unlock the archive
-    Then no attention item mentions "The archive key is locked"
+    Then an attention item says "<text>" and suggests "session-index <command>"
+    When <fix>
+    Then no attention item mentions "<text>"
+
+    Examples:
+      | cause                      | setup                                                   | text                                                    | command           | fix                       |
+      | a locked key               | an encrypted archive whose key is locked                | The archive key is locked on this machine.              | unlock            | I unlock the archive      |
+      | an interrupted encrypt run | the archive is swept and an encrypt run was interrupted | An encrypt or decrypt run is active or was interrupted. | encrypt --recover | I run "encrypt --recover" |
 
   @S-ATT-02
   Scenario: An archive with nothing waiting asks for nothing but encryption

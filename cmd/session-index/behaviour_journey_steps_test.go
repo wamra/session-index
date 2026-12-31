@@ -240,6 +240,7 @@ func journeySteps(sc *godog.ScenarioContext) {
 	})
 
 	restoreSteps(sc)
+	catchUpSteps(sc)
 	damagedSteps(sc)
 	modelServerSteps(sc)
 	concurrencySteps(sc)

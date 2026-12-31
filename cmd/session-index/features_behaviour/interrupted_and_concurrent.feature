@@ -108,3 +108,12 @@ Feature: A run that is stopped, limited or overlaps another loses nothing
     And every chunk has its vector
     And the model server was sent 0 summarize requests
     And 3 items are still waiting for a summary
+
+  @S-INT-10
+  Scenario: A sweep and an embed at the same time both finish and archive each line once
+    Given the archive is swept
+    And the transcript gets a new line about "pelican"
+    When a sweep and an embed run at the same time
+    Then both exit with code 0
+    And the archive holds 5 live lines of the transcript
+    And the archive holds 0 superseded lines of the transcript

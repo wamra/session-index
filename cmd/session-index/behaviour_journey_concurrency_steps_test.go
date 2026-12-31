@@ -14,12 +14,14 @@ import (
 	"github.com/cucumber/godog"
 )
 
+// jwBoth holds what two runs at the same time left.
+var jwBoth [2]cliResult
+
 func concurrencySteps(sc *godog.ScenarioContext) {
 	var child struct {
 		code int
 		out  string
 	}
-	var both [2]cliResult
 
 	sc.Step(`^the model server takes (\d+) seconds for every request$`, func(n int) error {
 		d := time.Duration(n) * time.Second
@@ -103,12 +105,12 @@ func concurrencySteps(sc *godog.ScenarioContext) {
 
 	sc.Step(`^two sweeps run at the same time$`, func() error {
 		var wg sync.WaitGroup
-		for i := range both {
+		for i := range jwBoth {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
 				code, out, e := run2([]string{"sweep"})
-				both[i] = cliResult{code, out, e}
+				jwBoth[i] = cliResult{code, out, e}
 			}(i)
 		}
 		wg.Wait()
@@ -121,18 +123,18 @@ func concurrencySteps(sc *godog.ScenarioContext) {
 		go func() {
 			defer wg.Done()
 			code, out, e := run2([]string{"ingest", "--stdin-hook"})
-			both[0] = cliResult{code, out, e}
+			jwBoth[0] = cliResult{code, out, e}
 		}()
 		go func() {
 			defer wg.Done()
 			code, out, e := run2([]string{"sweep"})
-			both[1] = cliResult{code, out, e}
+			jwBoth[1] = cliResult{code, out, e}
 		}()
 		wg.Wait()
 		return nil
 	})
 	sc.Step(`^both exit with code (\d+)$`, func(want int) error {
-		for _, r := range both {
+		for _, r := range jwBoth {
 			if err := r.exitIs(want); err != nil {
 				return err
 			}

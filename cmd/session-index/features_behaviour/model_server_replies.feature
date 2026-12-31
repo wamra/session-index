@@ -112,6 +112,8 @@ Feature: A model server that answers wrongly costs no work and is reported
       | vector | drops every connection      | 1    | none         |
       | hybrid | drops every connection      | 1    | none         |
       | vector | answers every request with wrong length | 1 | none     |
+      | auto   | takes 5 seconds for every request | 0 | fts-fallback |
+      | vector | takes 5 seconds for every request | 1 | none         |
 
   @S-MSV-07
   Scenario: A full-text search never asks the embedding server
@@ -120,3 +122,14 @@ Feature: A model server that answers wrongly costs no work and is reported
     When I run "search zebrafish --mode fts"
     Then the exit code is 0
     And the model server was sent 0 embed requests
+
+  @S-MSV-10
+  Scenario: A hook-started run whose summarizer is down still embeds, keeps the items pending and exits 0
+    Given the archive is swept
+    And the summarizer answers every request with down
+    When I run "embed --summarize-budget 30s"
+    Then the exit code is 0
+    And every chunk has its vector
+    And the summaries table holds 0 failed rows
+    And 3 items are still waiting for a summary
+    And standard error contains "remaining items stay pending"
