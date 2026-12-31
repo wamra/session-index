@@ -51,6 +51,7 @@ func catchUpSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the archive is swept and an encrypt run was interrupted$`, func() error {
 		return swept(func() error { return os.WriteFile(store.MarkerPath(dbPath()), nil, 0o600) })
 	})
+	sc.Step(`^the mark of the interrupted encrypt run is removed$`, func() error { return os.Remove(store.MarkerPath(dbPath())) })
 	sc.Step(`^a sweep and an embed run at the same time$`, func() error {
 		var wg sync.WaitGroup
 		for i, args := range [][]string{{"sweep"}, {"embed"}} {

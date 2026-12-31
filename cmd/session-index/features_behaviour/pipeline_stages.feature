@@ -45,3 +45,18 @@ Feature: What search and status show at each stage of the pipeline
     When I run "search zebrafish --json"
     Then the exit code is 0
     And the search finds the session
+
+  @S-STG-04
+  Scenario Outline: Under the <preset> preset the hook-started run summarizes <what>
+    Given the "<preset>" preset
+    And the archive is swept and embedded
+    When I run "embed --summarize-budget 30s"
+    Then the exit code is 0
+    And the model server was sent <sent> summarize requests
+    And the summaries table holds <sent> ok rows
+
+    Examples:
+      | preset   | what                                         | sent |
+      | lite     | nothing                                      | 0    |
+      | standard | the changed file and the tool-result file    | 2    |
+      | full     | every item                                   | 3    |

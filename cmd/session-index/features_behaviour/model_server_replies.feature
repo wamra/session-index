@@ -113,6 +113,7 @@ Feature: A model server that answers wrongly costs no work and is reported
       | hybrid | drops every connection      | 1    | none         |
       | vector | answers every request with wrong length | 1 | none     |
       | auto   | takes 5 seconds for every request | 0 | fts-fallback |
+      | hybrid | answers every request with http 500 | 1 | none         |
       | vector | takes 5 seconds for every request | 1 | none         |
 
   @S-MSV-07
@@ -133,3 +134,12 @@ Feature: A model server that answers wrongly costs no work and is reported
     And the summaries table holds 0 failed rows
     And 3 items are still waiting for a summary
     And standard error contains "remaining items stay pending"
+
+  @S-MSV-11
+  @gap
+  Scenario: An automatic search whose embedder answers with something that is not JSON falls back to full text
+    Given the archive is swept and embedded
+    And the embedding server answers every request with not JSON
+    When I run "search zebrafish --json"
+    Then the exit code is 0
+    And the search route is "fts-fallback"

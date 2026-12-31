@@ -54,3 +54,13 @@ Feature: An archive that another version changed
     And a full-text search for "zebrafish" finds 1 session
     When I run "sweep"
     Then every upgrade is recorded once
+
+  @S-UPG-05
+  Scenario: The hook beside an interrupted encrypt run exits 0 and archives nothing
+    Given the archive is swept and an encrypt run was interrupted
+    And the transcript gets a new line about "pelican"
+    And a transcript to ingest
+    When the hook ingests it without asking for an embed
+    Then standard error contains "encrypt --recover"
+    When the mark of the interrupted encrypt run is removed
+    Then the archive holds 4 live lines of the transcript
